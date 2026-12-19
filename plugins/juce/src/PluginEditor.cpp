@@ -48,6 +48,7 @@ public:
             "B    Toggle bypass\n"
             "T    Toggle Trace Curve\n"
             "F2    Toggle Trace Curve\n"
+            "F    Find nearest band. Type 1k or 1000 Hz and press Enter.\n"
             "P    Greatest positive boost\n"
             "C    Greatest negative cut\n\n"
             "FILES AND SETTINGS\n"
@@ -370,13 +371,26 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
         announceTransferResult(selection.locked ? "Solo locked." : "Solo unlocked.", false);
     };
     addAndMakeVisible(lock_);
+    find_.setTitle("Find nearest frequency (F)");
+    find_.onClick = [this] { showFind(true); };
+    frequency_.setTitle("Find nearest frequency in Hz or kHz");
+    frequency_.setName(frequency_.getTitle());
+    frequency_.setTextToShowWhenEmpty("Frequency, e.g. 1k or 1000 Hz", colour::mutedText);
+    frequency_.setColour(juce::TextEditor::backgroundColourId, colour::panelRaised);
+    frequency_.setColour(juce::TextEditor::textColourId, colour::text);
+    frequency_.setFont(type::small());
+    frequency_.onReturnKey = go_.onClick = [this] { jumpFrequency(); };
+    frequency_.onEscapeKey = cancelFind_.onClick = [this] { showFind(false); };
+    addChildComponent(frequency_);
+    addChildComponent(go_);
+    addChildComponent(cancelFind_);
     boost_.setTitle("Go to greatest positive boost (P)");
     cut_.setTitle("Go to greatest negative cut (C)");
     help_.setTitle("Keyboard help (H)");
     boost_.onClick = [this] { jumpExtreme(true); };
     cut_.onClick = [this] { jumpExtreme(false); };
     help_.onClick = [this] { showKeyboardHelp(); };
-    for (auto* b : { &boost_, &cut_, &help_ }) addAndMakeVisible(*b);
+    for (auto* b : { &find_, &boost_, &cut_, &help_ }) addAndMakeVisible(*b);
     pageSelector_.onPageChanged = [this](int pageIndex, bool userInitiated)
     {
         handlePageChanged(pageIndex, userInitiated);
@@ -566,6 +580,10 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     ++focusOrder; // focus order 1 belongs to the selected page selector button (roving focus).
     solo_.setExplicitFocusOrder(focusOrder++);
     lock_.setExplicitFocusOrder(focusOrder++);
+    find_.setExplicitFocusOrder(focusOrder++);
+    frequency_.setExplicitFocusOrder(focusOrder++);
+    go_.setExplicitFocusOrder(focusOrder++);
+    cancelFind_.setExplicitFocusOrder(focusOrder++);
     boost_.setExplicitFocusOrder(focusOrder++);
     cut_.setExplicitFocusOrder(focusOrder++);
     help_.setExplicitFocusOrder(focusOrder++);
@@ -1016,6 +1034,50 @@ void ToneTraceEditor::showKeyboardHelp()
     }
 }
 
+void ToneTraceEditor::showFind(bool open)
+{
+    if (open && !frequency_.isVisible())
+        beforeFind_ = juce::Component::getCurrentlyFocusedComponent();
+    for (auto* button : { &find_, &boost_, &cut_, &help_ }) button->setVisible(!open);
+    go_.setVisible(open);
+    cancelFind_.setVisible(open);
+    frequency_.setVisible(open);
+    if (open)
+    {
+        frequency_.grabKeyboardFocus();
+        frequency_.selectAll();
+    }
+    else if (beforeFind_ && isParentOf(beforeFind_) && beforeFind_->isShowing())
+        beforeFind_->grabKeyboardFocus();
+    else if (beforeFind_ && isShowing()) find_.grabKeyboardFocus();
+}
+
+void ToneTraceEditor::jumpFrequency()
+{
+    auto number = frequency_.getText().trim().toLowerCase();
+    if (number.endsWith("hz")) number = number.dropLastCharacters(2).trimEnd();
+    const bool kilo = number.endsWithChar('k');
+    if (kilo) number = number.dropLastCharacters(1).trimEnd();
+    const double hz = number.getDoubleValue() * (kilo ? 1000.0 : 1.0);
+    if (!number.containsOnly("0123456789.") || number.indexOfChar('.') != number.lastIndexOfChar('.')
+        || !std::isfinite(hz) || hz <= 0)
+    {
+        frequency_.grabKeyboardFocus();
+        frequency_.selectAll();
+        announceTransferResult("Enter a positive frequency, for example 1000 Hz or 1k.", true);
+        return;
+    }
+    const auto state = processor_.bandDisplayState();
+    const auto& grid = state.frequenciesHz;
+    if (grid.empty()) return;
+    // Band centres are logarithmically spaced. Split at their geometric mean.
+    std::size_t index = 0;
+    while (index + 1 < grid.size() && hz > std::sqrt(grid[index] * grid[index + 1])) ++index;
+    jumpToBand(index, state.finalDb[index], "Nearest");
+    beforeFind_ = nullptr;
+    showFind(false);
+}
+
 void ToneTraceEditor::jumpExtreme(bool boost)
 {
     const auto values = processor_.bandDisplayState().finalDb;
@@ -1028,10 +1090,15 @@ void ToneTraceEditor::jumpExtreme(bool boost)
         return;
     }
     const auto index = static_cast<std::size_t>(best - values.begin());
+    jumpToBand(index, *best, boost ? "Greatest positive boost" : "Greatest negative cut");
+}
+
+void ToneTraceEditor::jumpToBand(std::size_t index, double gain, const juce::String& reason)
+{
     moveBandFocus(index, 0);
-    announceTransferResult(juce::String(boost ? "Greatest positive boost" : "Greatest negative cut") + ", band "
+    announceTransferResult(reason + ", band "
         + juce::String(static_cast<int>(index + 1)) + ", " + juce::String(processor_.bandFrequencyHz(index), 1)
-        + " Hz, " + juce::String(*best, 2) + " dB" + (lock_.getToggleState() ? ". Solo locked." : ""), false);
+        + " Hz, " + juce::String(gain, 2) + " dB" + (lock_.getToggleState() ? ". Solo locked." : ""), false);
 }
 
 void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
@@ -1054,6 +1121,11 @@ void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
 bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* origin)
 {
     if ((exactEditor_ && exactEditor_->isVisible()) || isCurrentlyBlockedByAnotherModalComponent()) return false;
+    if (frequency_.isVisible())
+    {
+        if (key.getKeyCode() == juce::KeyPress::escapeKey) { showFind(false); return true; }
+        if (frequency_.hasKeyboardFocus(true) || origin == &frequency_) return false;
+    }
     const int code = key.getKeyCode();
     if (key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown() || key.getModifiers().isCommandDown()) return false;
     if (!key.getModifiers().isShiftDown())
@@ -1079,6 +1151,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
                 announceTransferResult(bypass ? "Bypass on" : "Bypass off", false);
                 return true;
             }
+            case 'F': showFind(true); return true;
             case 'P': jumpExtreme(true); return true;
             case 'C': jumpExtreme(false); return true;
             case 'I': chooseExport(0); return true;
@@ -1855,9 +1928,15 @@ void ToneTraceEditor::resized()
     solo_.setBounds(headingRow.removeFromRight(188));
     heading_.setBounds(headingRow);
     auto tools = area.removeFromTop(24);
-    for (auto* button : { &help_, &cut_, &boost_ })
+    auto search = tools.withWidth(388).withRightX(tools.getRight());
+    cancelFind_.setBounds(search.removeFromRight(76));
+    search.removeFromRight(5);
+    go_.setBounds(search.removeFromRight(50));
+    search.removeFromRight(5);
+    frequency_.setBounds(search);
+    for (auto* button : { &help_, &cut_, &boost_, &find_ })
     {
-        button->setBounds(tools.removeFromRight(button == &help_ ? 76 : 105));
+        button->setBounds(tools.removeFromRight(button == &help_ ? 76 : button == &find_ ? 87 : 105));
         tools.removeFromRight(5);
     }
     subtitle_.setBounds(tools);

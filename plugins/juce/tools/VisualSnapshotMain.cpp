@@ -316,6 +316,13 @@ int main(int argc, char** argv)
             ok = ok && result.ok;
             manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
             inspectFocusableChildren(manualView, name, focusManifest, ok);
+            manualView.keyPressed(juce::KeyPress('F'));
+            const auto findName = juce::String(size.name) + "_find-frequency.png";
+            const auto search = renderAndWritePng(manualView, output.getChildFile(findName), diagnostics);
+            ok = ok && search.ok && manualView.snapshotFrequency().isVisible();
+            manifest << (search.ok ? "PASS " : "FAIL ") << findName << "\n";
+            inspectFocusableChildren(manualView, findName, focusManifest, ok);
+            manualView.snapshotFrequency().onEscapeKey();
         }
     }
 

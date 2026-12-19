@@ -1159,6 +1159,33 @@ void testSoloLifetimeAndReading()
         editor.snapshotSolo(true);
         require(editor.snapshotBandSolo() && editor.snapshotLock(), "could not lock solo");
         original = a.soloSelection();
+        auto& field = editor.snapshotFrequency();
+        for (auto entry : { "1k", "1 kHz", "1000 Hz", "1.0K" })
+        {
+            require(editor.keyPressed(juce::KeyPress('F')) && field.isVisible(), "frequency shortcut");
+            field.setText(entry);
+            field.onReturnKey();
+            require(!field.isVisible() && editor.snapshotReadout().startsWith("Nearest, band 17,"),
+                    "wrong nearest frequency");
+            require(original == a.soloSelection(), "frequency jump changed locked solo");
+        }
+        editor.keyPressed(juce::KeyPress('F'));
+        field.setText("1");
+        field.onReturnKey();
+        require(editor.snapshotReadout().startsWith("Nearest, band 1,"), "below first band");
+        editor.keyPressed(juce::KeyPress('F'));
+        field.setText("25kHz");
+        field.onReturnKey();
+        require(editor.snapshotReadout().startsWith("Nearest, band 30,"), "above last band");
+        editor.keyPressed(juce::KeyPress('F'));
+        for (auto entry : { "0", "-7", "1.2.3", "abc", "1k2", "" })
+        {
+            field.setText(entry);
+            field.onReturnKey();
+            require(field.isVisible() && editor.snapshotReadout().startsWith("Enter a positive"), "invalid frequency");
+        }
+        field.onEscapeKey();
+        require(!field.isVisible() && original == a.soloSelection(), "frequency cancel");
     }
     require(a.getTailLengthSeconds() >= original.range.tailSeconds(), "host tail omits solo filter decay");
     require(original.locked && original.range.active() && a.soloSelection() == original, "editor close lost solo");

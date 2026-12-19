@@ -36,6 +36,8 @@ public:
    #if defined(TONETRACE_VISUAL_SNAPSHOT_BUILD)
     std::unique_ptr<juce::Component> snapshotDialog(int kind);
     bool snapshotLock();
+    juce::TextEditor& snapshotFrequency() { return frequency_; }
+    juce::String snapshotReadout() const { return curveReadout_.getText(); }
     void snapshotSolo(bool on)
     {
         solo_.setToggleState(on, juce::sendNotificationSync);
@@ -107,6 +109,12 @@ private:
     ToneTraceCheckbox solo_ { "Solo selected band" };
     ToneTraceCheckbox lock_ { "Lock solo" };
     juce::TextButton boost_ { "Positive boost" }, cut_ { "Negative cut" }, help_ { "Keys (H)" };
+    juce::TextButton find_ { "Find Hz (F)" }, go_ { "Go" }, cancelFind_ { "Cancel" };
+    juce::TextEditor frequency_;
+    juce::Component::SafePointer<juce::Component> beforeFind_;
+    void showFind(bool open);
+    void jumpFrequency();
+    void jumpToBand(std::size_t index, double gain, const juce::String& reason);
     void jumpExtreme(bool boost);
     void showKeyboardHelp();
     juce::MessageBoxOptions exportPrompt(bool model);

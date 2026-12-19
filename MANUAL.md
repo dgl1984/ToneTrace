@@ -48,6 +48,7 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 | S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the selected band page. |
 | L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
 | B | Toggle bypass. Switch it off again to resume monitoring. |
+| F | Find the nearest band by frequency. Enter a value such as `1000`, `1k` or `1.5 kHz` and press Enter. Escape cancels. |
 | P or C | Jump to the greatest positive boost or greatest negative cut among band controls, excluding global gain. This locates a band, not a peak between bands. |
 | I | Export an impulse response directly from the current selection. |
 | E or M | Export or import a correction model. |
@@ -310,6 +311,14 @@ Closely spaced bands show enough frequency detail to tell them apart, both visua
 **Trace Curve** is a toggle button in the Windows editor. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
 
 Trace tones remain available while Frozen because they are navigation aids, not capture-status notifications.
+
+### Find the nearest band
+
+Press **F** anywhere in the main editor outside a text entry field, or choose **Find Hz (F)**. Type a frequency and press **Enter** or choose **Go**. For example, `1k`, `1000` and `1000 Hz` all mean 1 kHz.
+
+Tone Trace opens the page containing the nearest band and focuses its gain control. The readout gives the band number, actual centre frequency and gain. The spacing follows the logarithmic frequency scale of the graph. If you enter a frequency beyond the available bands, you land on the first or last band. The jump leaves all gains unchanged.
+
+Solo follows the jump unless you have locked it. Press **Escape** to cancel a search before jumping.
 
 ### Solo selected band
 
