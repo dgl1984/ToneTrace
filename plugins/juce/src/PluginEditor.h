@@ -81,7 +81,7 @@ private:
     void showExportMenu();
     void showImportMenu();
     void chooseExport(int kind);
-    void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {});
+    void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {}, bool withEdits = false);
     void chooseImport(int kind);
     void showOptionsDialog();
     void announceTransferResult(const juce::String& text, bool error);

@@ -379,7 +379,7 @@ Use **Import** and **Export** on Capture and transfer to reuse spectra and corre
 | Extension | Contains |
 | --- | --- |
 | `.tts` | A saved Reference or Target spectrum capture |
-| `.ttm` | A Tone Trace correction model |
+| `.ttm` | A Tone Trace correction model, with or without your edits |
 | `.wav` | A direct minimum-phase impulse response |
 
 ### Export a curve or impulse response
@@ -399,6 +399,18 @@ The IR reflects the correction that is active when you export it, including the 
 
 You can also export an IR before learning a match when you have created a curve with the band controls or Correction Gain. Tone Trace asks you to confirm that you want to export a manually created curve. Once a learned match exists, export proceeds normally without this warning. If no match exists and neither the bands nor Correction Gain has changed the flat response, export retains the **No matching curve is available to export yet** error. Strength, Sharpness, and other match-only controls do not make an otherwise flat unmatched instance exportable.
 
+### A correction model with your edits
+
+When you have changed a learned correction, **Export → Correction Model** asks whether to include your edits:
+
+- **Include edits** saves the learned correction with your band edits, Correction Strength, Q / Sharpness, Correction Gain, Maximum Correction or Full Correction Range, and the Correction Range. Importing the file brings all of it back. Tone Trace 1.3 and earlier cannot open it.
+- **Learned only** saves a version 1 model without your edits. Choose this for Tone Trace 1.3 and earlier or the current tonetrace-match command-line tool.
+- **Cancel** closes the prompt without saving.
+
+Even a change to a limit that you cannot hear can trigger the prompt. Without edits, Tone Trace saves the learned correction directly.
+
+A model contains no original Reference or Target captures. Save those separately before importing a model. When an original capture is unavailable, Export explains how to supply one.
+
 ### Import Reference
 
 Importing a Reference curve establishes the tonal destination and moves Tone Trace to Target learning. Record or import the Target next. Curve Description reports the imported Reference in the same objective language used for a live Reference.
@@ -409,7 +421,7 @@ A Target import requires a usable Reference. Once both exist, Tone Trace analyze
 
 ### Import Correction Model
 
-Importing a `.ttm` model bypasses live capture and creates a Frozen correction from that model. Current rendering controls still determine how much of the model is applied.
+Importing a `.ttm` model bypasses live capture and creates a Frozen correction from that model. A model that was exported with edits brings its band edits and settings along, and they replace the current ones. For a model without edits, the current rendering controls determine how much of it is applied, and manual band edits are cleared.
 
 ### Different sample rates
 

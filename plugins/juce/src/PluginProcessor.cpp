@@ -1111,7 +1111,11 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableReferenc
 {
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        if (importedReference_.has_value()) return importedReference_;
+        if (importedReference_.has_value())
+        {
+            if (importedReference_->fftSize == 1) return std::nullopt;
+            return importedReference_;
+        }
     }
     const auto phase = phase_.load(std::memory_order_acquire);
     const bool liveReference = referenceReady_.load(std::memory_order_acquire)
@@ -1151,7 +1155,7 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableReferenc
         }
         catch (...) { return std::nullopt; }
     }
-    if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
+    if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr && snapshot->reference.fftSize != 1)
         return snapshot->reference;
     return std::nullopt;
 }
@@ -1164,9 +1168,13 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableTarget()
     // committed snapshot.
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        if (importedTarget_.has_value()) return importedTarget_;
+        if (importedTarget_.has_value())
+        {
+            if (importedTarget_->fftSize == 1) return std::nullopt;
+            return importedTarget_;
+        }
     }
-    if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
+    if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr && snapshot->target.fftSize != 1)
         return snapshot->target;
     return std::nullopt;
 }
@@ -1201,6 +1209,40 @@ std::optional<tonetrace::AudioBuffer> ToneTraceProcessor::exportableImpulseRespo
     if (!tonetrace::hasManualCorrection(render)) return std::nullopt;
     audio.channels = { tonetrace::renderManualCorrectionIr(render) };
     return audio;
+}
+
+std::optional<tonetrace::jucebridge::ModelFile> ToneTraceProcessor::exportableModel(bool withEdits) const
+{
+    using namespace tonetrace::product;
+    const auto snapshot = correctionController_.snapshotCopy();
+    if (snapshot == nullptr) return std::nullopt;
+
+    tonetrace::jucebridge::ModelFile file { snapshot->uncappedModel, std::nullopt };
+    if (!withEdits) return file;
+
+    tonetrace::jucebridge::CorrectionEdits edits;
+    edits.maximumCorrectionDb = continuousValue(kMaximumCorrectionIndex);
+    edits.fullCorrectionRange = toggleValue(kFullCorrectionRangeIndex);
+    edits.correctionStrength = continuousValue(kCorrectionStrengthIndex);
+    edits.correctionSharpness = continuousValue(kCorrectionSharpnessIndex);
+    edits.correctionGainDb = continuousValue(kCorrectionGainIndex);
+    edits.rangeLowHz = continuousValue(kCorrectionRangeLowIndex);
+    edits.rangeHighHz = continuousValue(kCorrectionRangeHighIndex);
+    edits.manualGains = manualGainsCopy();
+    if (edits.manualGains.empty())
+        edits.manualGains.assign(static_cast<std::size_t>(bandCount()), 0.0);
+    // The band count belongs to the edits: a change of Correction Resolution
+    // may still be on its way into the snapshot.
+    file.model.resolution = static_cast<int>(edits.manualGains.size());
+    file.edits = std::move(edits);
+    return file;
+}
+
+bool ToneTraceProcessor::correctionHasEdits() const
+{
+    const auto file = exportableModel(true);
+    return file.has_value()
+        && tonetrace::jucebridge::changesLearnedCorrection(file->model, *file->edits);
 }
 
 ToneTraceTransferResult ToneTraceProcessor::importReference(const tonetrace::SpectrumCapture& capture)
@@ -1299,15 +1341,20 @@ ToneTraceTransferResult ToneTraceProcessor::importTarget(const tonetrace::Spectr
         : juce::String{} };
 }
 
-ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::CorrectionModel& model)
+ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::CorrectionModel& model,
+    const tonetrace::jucebridge::CorrectionEdits* edits)
 {
     try { tonetrace::validateCorrectionModel(model); }
     catch (const std::exception& e) { return { false, juce::String::fromUTF8(e.what()) }; }
     if (model.resolution < 1 || model.resolution > kMaximumPersistedBands)
         return { false, "Correction model resolution must be between 1 and 120 bands." };
+    if (edits != nullptr && edits->manualGains.size() != static_cast<std::size_t>(model.resolution))
+        return { false, "Correction model has edits for another number of bands." };
     const int rate = correctionController_.sampleRate();
     if (rate <= 0) return { false, "Audio engine is not prepared." };
-    const auto [rangeLowHz, rangeHighHz] = currentTransferRangeHz(10.0, 30000.0);
+    const auto [rangeLowHz, rangeHighHz] = edits != nullptr
+        ? std::pair<double, double> { edits->rangeLowHz, edits->rangeHighHz }
+        : currentTransferRangeHz(10.0, 30000.0);
     const auto check = tonetrace::assessModelImport(model, rangeLowHz, rangeHighHz, rate);
     if (!check.usable) return { false, juce::String::fromUTF8(check.reason.c_str()) };
 
@@ -1342,6 +1389,15 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     candidate.renderSettings.rangeLowHz = model.analysisLowHz;
     candidate.renderSettings.rangeHighHz = model.analysisHighHz;
     candidate.renderSettings.manualGains.assign(static_cast<std::size_t>(std::max(1, model.resolution)), 0.0);
+    if (edits != nullptr)
+    {
+        candidate.matchSettings.maximumCorrectionDb = edits->fullCorrectionRange ? 60.0 : edits->maximumCorrectionDb;
+        candidate.renderSettings.correctionStrength = edits->correctionStrength;
+        candidate.renderSettings.correctionSharpness = edits->correctionSharpness;
+        candidate.renderSettings.rangeLowHz = edits->rangeLowHz;
+        candidate.renderSettings.rangeHighHz = edits->rangeHighHz;
+        candidate.renderSettings.manualGains = edits->manualGains;
+    }
 
     invalidateAnalysisWork();
     const auto result = correctionController_.commitSnapshot(candidate);
@@ -1359,11 +1415,21 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     // already accepted correction.
     setMatchModeFromUi(static_cast<int>(model.mode));
     setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, model.resolution);
-    setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, model.analysisLowHz);
-    setContinuousFromUi(tonetrace::product::kCorrectionRangeHighIndex, model.analysisHighHz);
+    setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, candidate.renderSettings.rangeLowHz);
+    setContinuousFromUi(tonetrace::product::kCorrectionRangeHighIndex, candidate.renderSettings.rangeHighHz);
+    if (edits != nullptr)
+    {
+        setContinuousFromUi(tonetrace::product::kMaximumCorrectionIndex, edits->maximumCorrectionDb);
+        setToggleFromUi(tonetrace::product::kFullCorrectionRangeIndex, edits->fullCorrectionRange);
+        setContinuousFromUi(tonetrace::product::kCorrectionStrengthIndex, edits->correctionStrength);
+        setContinuousFromUi(tonetrace::product::kCorrectionSharpnessIndex, edits->correctionSharpness);
+        setContinuousFromUi(tonetrace::product::kCorrectionGainIndex, edits->correctionGainDb);
+    }
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        manualGains_.assign(static_cast<std::size_t>(std::max(1, model.resolution)), 0.0);
+        manualGains_ = candidate.renderSettings.manualGains;
+        // Keep the internal pair for Learn Target. One-point FFT metadata
+        // marks the synthetic spectra in both live and restored profiles.
         importedReference_ = reference;
         importedTarget_ = target;
     }
