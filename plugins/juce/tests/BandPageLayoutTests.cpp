@@ -1,3 +1,4 @@
+#include "../src/SoloMonitor.h"
 #include "ui/ToneTraceBandPageLayout.h"
 
 #include <cmath>
@@ -60,6 +61,45 @@ int main()
     require(invalid.first == 0.0 && invalid.second == 0.0,
             "invalid sweep page was not rejected");
 
+    using namespace tonetrace::monitor;
+    for (const int rate : {44100, 48000, 96000})
+    {
+        for (const auto r : {Range{900,1100}, Range{200,2000}, Range{20,20.6f}})
+        {
+            Filter ir;
+            ir.tune(r, rate);
+            Monitor live;
+            float left[257]{}, right[257]{};
+            float* channels[] {left, right};
+            for (int n = 0; n < 6; ++n) live.process(channels, 2, 257, r, rate);
+            left[0] = 1;
+            double re = 0, im = 0, stopRe = 0, stopIm = 0;
+            for (int n = 0; n < rate * 8; n += 257)
+            {
+                live.process(channels, 2, 257, r, rate);
+                for (int j = 0; j < 257; ++j)
+                {
+                    const auto x = ir.run(n+j == 0 ? 1 : 0, 0);
+                    require(std::abs(x-left[j]) < 1e-7 && right[j] == 0, "live/IR or stereo mismatch");
+                    const double t = 6.283185307179586 * (n+j) / rate;
+                    re += x * std::cos(t * std::sqrt(r.low*r.high));
+                    im += x * std::sin(t * std::sqrt(r.low*r.high));
+                    stopRe += x * std::cos(t * 9000);
+                    stopIm += x * std::sin(t * 9000);
+                    left[j] = 0;
+                }
+            }
+            require(std::hypot(re, im) > 0.99, "pass band attenuated");
+            require(std::hypot(stopRe, stopIm) < 0.05, "out of band leakage");
+            for (int n = 0; n < 6; ++n)
+            {
+                std::fill_n(left, 257, 0.25f);
+                live.process(channels, 2, 257, {}, rate);
+            }
+            require(left[256] == 0.25f, "solo did not return to dry");
+        }
+    }
+    std::cout << "PASS: stereo solo, response and live/IR agreement at three rates\n";
     std::cout << "PASS: released Tone Trace band paging and page-sweep edge contract\n";
     return 0;
 }

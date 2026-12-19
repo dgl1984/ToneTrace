@@ -276,6 +276,16 @@ Closely spaced bands show enough frequency detail to tell them apart, both visua
 
 Trace tones remain available while Frozen because they are navigation aids, not capture-status notifications.
 
+### Solo selected band
+
+Play audio and check **Solo selected band** in the header on any page. Tab from the page selector to reach the checkbox and press Space to toggle it.
+
+- Select a band page to hear its frequency range in place of the sweep. Focus a band or move through Trace Curve to hear one band in place of a tone. With playback stopped, there is no audio to audition.
+- The header gives band numbers and frequency limits. An amber strip marks the selection on the full correction graph.
+- Switching to Capture and transfer or Correction controls keeps the selection. Uncheck the box to hear the full mix. Closing the editor clears solo.
+
+Solo filters live output, including downstream recording. Captures, models and host-reported offline renders are unaffected. When exporting an impulse response, choose **Soloed IR** to include the bandpass filter, **Full IR** for the complete correction without solo, or **Cancel**. You still need a learned match or a manual curve.
+
 ### Page sweeps
 
 Selecting a band page can play a short frequency sweep across that page. Notification tones and trace tones are injected after the capture tap, so they do not contaminate the Reference or Target capture.

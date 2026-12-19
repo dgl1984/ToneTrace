@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 
+#include "SoloMonitor.h"
 #include <memory>
 #include <vector>
 
@@ -32,6 +33,18 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
 
    #if defined(TONETRACE_VISUAL_SNAPSHOT_BUILD)
+    void snapshotSolo(bool on)
+    {
+        solo_.setToggleState(on, juce::sendNotificationSync);
+    }
+    bool snapshotBandSolo()
+    {
+        const auto page = soloRange_;
+        if (!page.active() || bandControls_.size() < 4) return false;
+        bandControls_[3]->onFocus(3);
+        return soloRange_.active() && soloRange_.low > page.low && soloRange_.high < page.high
+            && soloCount_ == 1 && soloFirst_ == 3;
+    }
     void setSnapshotPage(int pageId);
     void setSnapshotInvalidEntry();
     int getSnapshotPageCount() const noexcept;
@@ -68,7 +81,7 @@ private:
     void showExportMenu();
     void showImportMenu();
     void chooseExport(int kind);
-    void chooseExportAfterConfirmation(int kind);
+    void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {});
     void chooseImport(int kind);
     void showOptionsDialog();
     void announceTransferResult(const juce::String& text, bool error);
@@ -85,6 +98,12 @@ private:
     juce::Label heading_;
     juce::Label subtitle_;
     ToneTracePageSelector pageSelector_;
+    juce::ToggleButton solo_ { "Solo selected band" };
+    tonetrace::monitor::Range soloRange_{};
+    int soloFirst_ = 0, soloCount_ = 1;
+    void selectSolo(int first, int count);
+    void auditionBand(int index);
+    void chooseImpulse(tonetrace::monitor::Range range);
     ToneTraceGraphSurface graphSurface_;
     ToneTraceCurveDescriptionField curveReadout_ { "Curve Readout", "Exact frequency and curve values.", true, false };
     ToneTraceCurveDescriptionField curveDescription_ { "Curve Description", "Reference, Target, and applied correction description.", true, true };

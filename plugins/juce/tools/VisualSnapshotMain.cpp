@@ -306,12 +306,22 @@ int main(int argc, char** argv)
             populated.setSize(size.width, size.height);
             for (int page = 1; page <= 3; ++page)
             {
+                populated.snapshotSolo(false);
                 populated.setSnapshotPage(page);
+                if (page >= 3 && !bypass) populated.snapshotSolo(true);
                 const auto name = juce::String(size.name) + (bypass ? "_bypassed_" : "_learned_") + pageName(page) + ".png";
                 const auto result = renderAndWritePng(populated, output.getChildFile(name), diagnostics);
                 ok = ok && result.ok;
                 manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
                 inspectFocusableChildren(populated, name, focusManifest, ok);
+                if (page == 3 && !bypass)
+                {
+                    const auto single = juce::String(size.name) + "_solo-band-4.png";
+                    const bool passed = populated.snapshotBandSolo()
+                        && renderAndWritePng(populated, output.getChildFile(single), diagnostics).ok;
+                    ok = ok && passed;
+                    manifest << (passed ? "PASS " : "FAIL ") << single << "\n";
+                }
             }
         }
     }

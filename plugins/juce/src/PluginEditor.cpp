@@ -267,6 +267,19 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     subtitle_.setInterceptsMouseClicks(false, false);
     addAndMakeVisible(subtitle_);
 
+    solo_.setTitle("Solo selected band");
+    solo_.setDescription("Listen to the focused band or the selected band page. Switch off for the full mix.");
+    solo_.setWantsKeyboardFocus(true);
+    solo_.setColour(juce::ToggleButton::textColourId, colour::accentStrong);
+    solo_.setColour(juce::ToggleButton::tickColourId, colour::accentStrong);
+    solo_.onClick = [this]
+    {
+        if (solo_.getToggleState() && pageSelector_.selectedPage() >= 2)
+            requestBandPageSweep(pageSelector_.selectedPage());
+        else
+            selectSolo(traceIndex_, 1);
+    };
+    addAndMakeVisible(solo_);
     pageSelector_.onPageChanged = [this](int pageIndex, bool userInitiated)
     {
         handlePageChanged(pageIndex, userInitiated);
@@ -454,6 +467,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     // trapping focus inside the VST3 editor.
     int focusOrder = 1;
     ++focusOrder; // focus order 1 belongs to the selected page selector button (roving focus).
+    solo_.setExplicitFocusOrder(focusOrder++);
     captureReferenceButton_.setExplicitFocusOrder(focusOrder++);
     learnTargetButton_.setExplicitFocusOrder(focusOrder++);
     correctTargetButton_.setExplicitFocusOrder(focusOrder++);
@@ -490,6 +504,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
 
 ToneTraceEditor::~ToneTraceEditor()
 {
+    processor_.monitorSolo({});
     processor_.removeChangeListener(this);
     cancelPendingUpdate();
     for (std::size_t index = 0; index < continuousControls_.size(); ++index)
@@ -525,6 +540,7 @@ void ToneTraceEditor::handleAsyncUpdate()
     matchModeControl_->setFromHostIndex(processor_.matchModeIndex());
     const bool pagesChanged = rebuildViewPages(true);
     if (pagesChanged) resized();
+    if (solo_.getToggleState()) selectSolo(soloFirst_, soloCount_);
     if (pageSelector_.selectedPage() >= 2) updateBandControls();
     updateGraph();
     updateVisualValueLabels();
@@ -796,7 +812,7 @@ void ToneTraceEditor::toggleTrace()
         const double hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
         updateCurveReadout(hz, true, true);
         graphSurface_.setTraceFrequency(hz);
-        processor_.requestNavigationTone(hz);
+        auditionBand(traceIndex_);
     }
     else graphSurface_.setTraceFrequency(0.0);
 }
@@ -872,7 +888,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
     if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
     {
         traceIndex_ = juce::jlimit(0, processor_.bandCount() - 1, traceIndex_ + (code == juce::KeyPress::leftKey ? -1 : 1));
-        processor_.requestNavigationTone(processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_)));
+        auditionBand(traceIndex_);
     }
     else if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
         processor_.setBandValueDb(index, current + (code == juce::KeyPress::upKey ? 1.0 : -1.0));
@@ -930,7 +946,7 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
         slider->onUserValueChanged = [this](std::size_t band, double value) { processor_.setBandValueDb(band, value); triggerAsyncUpdate(); };
         slider->onNeutralize = [this](std::size_t band) { processor_.neutralizeBand(band); triggerAsyncUpdate(); };
         slider->onRequestExactEntry = [this](std::size_t band) { beginBandExactEntry(band); };
-        slider->onFocus = [this](std::size_t band) { traceIndex_ = static_cast<int>(band); processor_.requestNavigationTone(processor_.bandFrequencyHz(band)); };
+        slider->onFocus = [this](std::size_t band) { traceIndex_ = static_cast<int>(band); auditionBand(traceIndex_); };
         slider->onNavigate = [this](std::size_t band, int delta) { moveBandFocus(band, delta); };
         slider->onToggleTrace = [this] { toggleTrace(); };
         slider->addKeyListener(this);
@@ -988,6 +1004,8 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
     pageSelector_.setPages(pageNames, selectedPage);
     for (auto* child : getChildren()) child->addKeyListener(this);
     updateBandControls();
+    if (solo_.getToggleState() && selectedPage >= 2 && !hadBandFocus)
+        requestBandPageSweep(selectedPage);
     if (hadBandFocus && !bandControls_.empty())
         bandControls_[remappedBand]->grabKeyboardFocus();
     return true;
@@ -1025,6 +1043,41 @@ void ToneTraceEditor::updateBandControls()
     }
 }
 
+void ToneTraceEditor::auditionBand(int index)
+{
+    if (solo_.getToggleState()) selectSolo(index, 1);
+    else
+    {
+        const auto band = static_cast<std::size_t>(index);
+        processor_.requestNavigationTone(processor_.bandFrequencyHz(band));
+    }
+}
+
+void ToneTraceEditor::selectSolo(int first, int count)
+{
+    const auto total = processor_.bandCount();
+    if (total <= 0) return;
+    soloFirst_ = std::clamp(first, 0, total - 1);
+    soloCount_ = std::clamp(count, 1, total - soloFirst_);
+    const auto [low, high] = processor_.bandFrequencyRangeHz();
+    const auto [a, b] = tonetrace::ui::toneTraceBandPageSweepEdges(total, soloFirst_, soloCount_, low, high);
+    using Range = tonetrace::monitor::Range;
+    const auto r = solo_.getToggleState() ? Range{ float(a), float(b) } : Range{};
+    if (r == soloRange_) return;
+    soloRange_ = r;
+    processor_.monitorSolo(r);
+    graphSurface_.setSolo(r.low, r.high);
+    const auto label = r.active()
+        ? juce::String(soloCount_ == 1 ? "Solo  |  Band " : "Solo  |  Bands ") + juce::String(soloFirst_ + 1)
+            + (soloCount_ == 1 ? juce::String{} : " to " + juce::String(soloFirst_ + soloCount_))
+            + "  |  " + juce::String(a, 1) + " to " + juce::String(b, 1) + " Hz"
+        : juce::String("Capture a Reference. Learn a Target. Refine the correction.");
+    subtitle_.setText(label, juce::dontSendNotification);
+    subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
+    solo_.setDescription(r.active() ? label + ". Switch off for the full mix."
+                                   : "Listen to the focused band or the selected band page.");
+}
+
 void ToneTraceEditor::handlePageChanged(int pageIndex, bool userInitiated)
 {
     updatePageVisibility();
@@ -1052,6 +1105,7 @@ void ToneTraceEditor::requestBandPageSweep(int pageIndex)
     const auto [lowEdge, highEdge] = tonetrace::ui::toneTraceBandPageSweepEdges(
         totalBands, firstBand, count, rangeLow, rangeHigh);
     if (lowEdge <= 0.0 || highEdge <= lowEdge) return;
+    if (solo_.getToggleState()) { selectSolo(firstBand, count); return; }
     processor_.requestNavigationSweep(lowEdge, highEdge, count, 1200.0);
 }
 
@@ -1257,7 +1311,25 @@ void ToneTraceEditor::showImportMenu()
 
 void ToneTraceEditor::chooseExport(int kind)
 {
-    if (kind == 0 && !processor_.profileActive())
+    if (kind != 0) { chooseExportAfterConfirmation(kind); return; }
+    if (!soloRange_.active()) { chooseImpulse({}); return; }
+    const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
+    const auto range = soloRange_;
+    juce::AlertWindow::showAsync(juce::MessageBoxOptions()
+        .withIconType(juce::MessageBoxIconType::WarningIcon)
+        .withTitle("Export impulse response while solo is on?")
+        .withMessage(subtitle_.getText() + "\n\nSoloed IR includes a bandpass filter. Frequencies outside this range will be attenuated. Full IR exports the entire correction without solo.")
+        .withButton("Soloed IR").withButton("Full IR").withButton("Cancel")
+        .withAssociatedComponent(this), [safe, range](int result)
+        {
+            if (safe != nullptr && (result == 1 || result == 2))
+                safe->chooseImpulse(result == 1 ? range : tonetrace::monitor::Range{});
+        });
+}
+
+void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
+{
+    if (!processor_.profileActive())
     {
         // Released Tone Trace allows a manual-only IR, but requires an explicit
         // accessible OK/Cancel decision. A flat unmatched instance remains an
@@ -1274,17 +1346,17 @@ void ToneTraceEditor::chooseExport(int kind)
             "No learned match is available. Export the impulse response of the manually created curve?",
             "No learned match is available. Tone Trace will export an impulse response of the manually created curve that is currently active.\n\nContinue?",
             this,
-            juce::ModalCallbackFunction::create([safe](int result)
+            juce::ModalCallbackFunction::create([safe, range](int result)
             {
-                if (safe != nullptr && result == 1) safe->chooseExportAfterConfirmation(0);
+                if (safe != nullptr && result == 1) safe->chooseExportAfterConfirmation(0, range);
             }));
         return;
     }
 
-    chooseExportAfterConfirmation(kind);
+    chooseExportAfterConfirmation(0, range);
 }
 
-void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
+void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range)
 {
     if (fileChooser_ != nullptr)
     {
@@ -1294,10 +1366,11 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
 
     juce::String extension = kind == 0 ? "*.wav" : (kind == 3 ? "*.ttm" : "*.tts");
     juce::String defaultName = kind == 0 ? "ToneTrace-IR.wav" : kind == 1 ? "ToneTrace-Reference.tts" : kind == 2 ? "ToneTrace-Target.tts" : "ToneTrace-Model.ttm";
+    if (range.active()) defaultName = "ToneTrace-Solo-IR.wav";
     fileChooser_ = std::make_unique<juce::FileChooser>("Export from Tone Trace", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName), extension);
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safe, kind](const juce::FileChooser& chooser)
+        [safe, kind, range](const juce::FileChooser& chooser)
         {
             if (safe == nullptr) return;
             auto file = chooser.getResult();
@@ -1308,8 +1381,19 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
             {
                 if (kind == 0)
                 {
-                    const auto audio = safe->processor_.exportableImpulseResponse();
+                    auto audio = safe->processor_.exportableImpulseResponse();
                     if (!audio.has_value()) throw std::runtime_error("No correction curve is available to export yet.");
+                    if (range.active())
+                    {
+                        for (auto& channel : audio->channels)
+                        {
+                            tonetrace::monitor::Filter filter;
+                            filter.tune(range, audio->sampleRate);
+                            // Allow narrow low-frequency selections to decay.
+                            channel.resize(channel.size() + static_cast<size_t>(std::ceil(audio->sampleRate * std::clamp(5.0 / (range.high - range.low), 0.05, 8.0))));
+                            for (auto& sample : channel) sample = filter.run(sample, 0);
+                        }
+                    }
                     tonetrace::writeFloatWav(toneTraceFilesystemPath(file), *audio);
                 }
                 else if (kind == 1)
@@ -1336,7 +1420,7 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
                     "Target curve exported.",
                     "Correction model exported."
                 };
-                safe->announceTransferResult(completed[juce::jlimit(0, 3, kind)], false);
+                safe->announceTransferResult(range.active() ? "Soloed impulse response exported." : completed[juce::jlimit(0, 3, kind)], false);
             }
             catch (const std::exception& e) { safe->announceTransferResult("Export failed: " + juce::String::fromUTF8(e.what()), true); }
             safe->fileChooser_.reset();
@@ -1450,6 +1534,7 @@ void ToneTraceEditor::resized()
     auto area = getLocalBounds().reduced(spacing::outer);
     auto headingRow = area.removeFromTop(30);
     toggleControls_[tonetrace::product::kBypassIndex]->setBounds(headingRow.removeFromRight(120));
+    solo_.setBounds(headingRow.removeFromRight(198));
     heading_.setBounds(headingRow);
     subtitle_.setBounds(area.removeFromTop(20));
     area.removeFromTop(4);

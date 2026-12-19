@@ -154,6 +154,14 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
         g.drawText((db > 0 ? "+" : "") + juce::String(db, 0),
             juce::Rectangle<float>(2, y-8, 40, 16), juce::Justification::centredRight);
     }
+    if (soloHigh_ > soloLow_)
+    {
+        const float start = xFor(soloLow_), end = xFor(soloHigh_);
+        g.setColour(colour::warning.withAlpha(0.15f));
+        g.fillRect(start, plot.getY(), end - start, plot.getHeight());
+        g.setColour(colour::warning);
+        g.fillRect(start, plot.getY(), end - start, 2.0f);
+    }
     g.setColour(colour::warning); g.strokePath(referencePath_, juce::PathStrokeType(1.4f));
     g.setColour(targetColour);
     const float dashes[] {4, 3};

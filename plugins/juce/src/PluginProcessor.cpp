@@ -363,6 +363,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
             queueAnalysisJob(AnalysisJobKind::RebuildProfile);
     }
 
+    soloMonitor_ = {};
     gainSmoother_.reset(sampleRate, kGainSmoothingSeconds);
     const auto currentGain = juce::Decibels::decibelsToGain(
         continuousParameters_[tonetrace::product::kCorrectionGainIndex]->get());
@@ -495,6 +496,11 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
             for (std::size_t channel = 0; channel < channels; ++channel)
                 outputs[channel][sample] *= gain;
         }
+
+        if (!offlineRendering_.load())
+            soloMonitor_.process(outputs, channels, count, soloRange_.load(), captureSampleRate_.load());
+        else
+            soloMonitor_ = {};
 
         renderGeneratedTone(outputs, channels, static_cast<std::size_t>(count));
 

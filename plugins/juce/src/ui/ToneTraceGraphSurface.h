@@ -27,6 +27,7 @@ public:
     void resized() override;
     void mouseMove(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
+    void setSolo(double low, double high) { soloLow_ = low; soloHigh_ = high; repaint(); }
     void setTraceFrequency(double frequencyHz);
     std::function<void(double)> onInspectFrequency;
     void updateFromState(const tonetrace::ProfileSnapshot*, const tonetrace::IrRenderSettings&, double);
@@ -39,6 +40,7 @@ private:
     std::vector<Point> reference_, target_, correction_;
     juce::Path referencePath_, targetPath_, correctionPath_, dashedTargetPath_;
     double rangeDb_ = 12.0;
+    double soloLow_{}, soloHigh_{};
     double cursorHz_ = 0.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToneTraceGraphSurface)
 };

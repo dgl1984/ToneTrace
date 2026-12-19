@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include "SoloMonitor.h"
 
 #include <array>
 #include <atomic>
@@ -150,6 +151,11 @@ public:
     [[nodiscard]] ToneTraceBandDisplayState bandDisplayState() const;
     void setBandValueDb(std::size_t index, double finalDb);
     void neutralizeBand(std::size_t index);
+    void monitorSolo(tonetrace::monitor::Range r) noexcept
+    {
+        if (r.active() && !soloRange_.load().active()) cancelActiveTones();
+        soloRange_.store(r);
+    }
     void requestNavigationTone(double frequencyHz) noexcept;
     void requestNavigationSweep(double fromHz, double toHz, int bandCount, double durationMs) noexcept;
 
@@ -248,6 +254,8 @@ private:
     juce::AudioParameterFloat* captureTimeParameter_ = nullptr; // host mirror only
     std::vector<StateParameterRecord> stateParameters_;
 
+    std::atomic<tonetrace::monitor::Range> soloRange_ {};
+    tonetrace::monitor::Monitor soloMonitor_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> gainSmoother_;
     tonetrace::tone::SweepTone generatedTone_;
     bool activeToneIsNavigation_ = false; // audio-thread owned
