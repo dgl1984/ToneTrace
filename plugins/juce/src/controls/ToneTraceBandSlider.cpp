@@ -63,6 +63,8 @@ void ToneTraceBandSlider::updateAccessibilityText()
 
 bool ToneTraceBandSlider::keyPressed(const juce::KeyPress& key)
 {
+    const auto modifiers = key.getModifiers();
+    if (modifiers.isCtrlDown() || modifiers.isAltDown() || modifiers.isCommandDown()) return false;
     const auto code = key.getKeyCode();
     if (code == juce::KeyPress::returnKey)
     {

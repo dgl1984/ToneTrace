@@ -625,6 +625,8 @@ void testTransferParity()
     const auto recapturedSnapshot = recapture.profileSnapshotCopy();
     require(recapturedSnapshot != nullptr && recapturedSnapshot->target.fftSize > 1,
             "Target recapture reused the old imported Target instead of live audio");
+    require(recapture.availableCaptures(recapturedSnapshot.get()) == std::pair{ false, true },
+            "target recapture enabled a synthetic Reference or hid the new Target");
     recapture.releaseResources();
 }
 
@@ -720,6 +722,16 @@ void testRestoredEditorControls()
 {
     ToneTraceProcessor processor;
     ToneTraceEditor editor(processor);
+    ToneTraceCheckbox* solo = nullptr;
+    for (auto* child : editor.getChildren())
+        if (child->getTitle() == "Solo selected band") solo = dynamic_cast<ToneTraceCheckbox*>(child);
+    require(solo && solo->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)) && solo->getToggleState(), "solo Space failed");
+    require(solo->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey, juce::ModifierKeys::shiftModifier, ' '))
+            && !solo->getToggleState(), "solo Shift+Space failed");
+    require(editor.keyPressed(juce::KeyPress('S')) && solo->getToggleState(), "solo S failed");
+    require(editor.keyPressed(juce::KeyPress('B')) && processor.toggleValue(tonetrace::product::kBypassIndex), "bypass shortcut failed");
+    require(editor.keyPressed(juce::KeyPress('B')) && !processor.toggleValue(tonetrace::product::kBypassIndex), "bypass did not restore");
+    require(editor.keyPressed(juce::KeyPress('S')) && !solo->getToggleState(), "solo S did not release");
     juce::ToggleButton* trace = nullptr;
     juce::TextButton* exportButton = nullptr;
     juce::TextButton* importButton = nullptr;
@@ -757,6 +769,7 @@ void testRestoredEditorControls()
             field != nullptr && !field->isReadOnly() && field->isVisible())
             visibleExactEntry = !field->getBounds().isEmpty()
                 && editor.getLocalBounds().contains(field->getBounds());
+    require(!editor.keyPressed(juce::KeyPress('S')), "single-letter command stole exact entry");
     require(visibleExactEntry, "band page exact entry was invisible or outside editor");
 }
 }
@@ -971,6 +984,27 @@ void testModelExportWithEdits()
     settle(source);
     require(!source.correctionHasEdits(), "an untouched correction was reported as edited");
     require(!source.exportableReference() && !source.exportableTarget(), "synthetic spectra leaked from version 1");
+    {
+        ToneTraceEditor editor(source);
+        editor.setSize(720, 640);
+        const auto data = source.bandDisplayState();
+        const auto& db = data.finalDb;
+        const auto pair = std::minmax_element(db.begin(), db.end());
+        require(*pair.first < 0 && *pair.second > 0, "extrema fixture needs both signs");
+        for (int key : { 'P', 'C' })
+        {
+            const auto selected = static_cast<std::size_t>((key == 'P' ? pair.second : pair.first) - db.begin());
+            editor.setSnapshotPage(1);
+            require(editor.keyPressed(juce::KeyPress(key)), "extreme shortcut unhandled");
+            bool shown = false;
+            for (auto* child : editor.getChildren())
+                if (auto* band = dynamic_cast<ToneTraceBandSlider*>(child); band && band->bandIndex() == selected)
+                    shown = band->isVisible() && !band->getBounds().isEmpty();
+            require(shown, "wrong page for extreme band");
+        }
+        require(source.availableCaptures(source.profileSnapshotCopy().get()) == std::pair{ false, false },
+                "unavailable spectra enabled in menu");
+    }
     const auto learned = heard(source);
 
     source.setContinuousFromUi(kCorrectionResolutionIndex, 24.0);

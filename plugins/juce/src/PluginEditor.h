@@ -33,6 +33,8 @@ public:
     bool keyPressed(const juce::KeyPress&) override;
 
    #if defined(TONETRACE_VISUAL_SNAPSHOT_BUILD)
+    std::unique_ptr<juce::Component> snapshotDialog(int kind);
+    bool snapshotLock();
     void snapshotSolo(bool on)
     {
         solo_.setToggleState(on, juce::sendNotificationSync);
@@ -98,7 +100,13 @@ private:
     juce::Label heading_;
     juce::Label subtitle_;
     ToneTracePageSelector pageSelector_;
-    juce::ToggleButton solo_ { "Solo selected band" };
+    ToneTraceCheckbox solo_ { "Solo selected band" };
+    ToneTraceCheckbox lock_ { "Lock solo" };
+    juce::TextButton boost_ { "Max boost" }, cut_ { "Max cut" }, help_ { "Keys (H)" };
+    void jumpExtreme(bool boost);
+    void showKeyboardHelp();
+    juce::MessageBoxOptions exportPrompt(bool model);
+    void updateTransferAvailability();
     tonetrace::monitor::Range soloRange_{};
     int soloFirst_ = 0, soloCount_ = 1;
     void selectSolo(int first, int count);
@@ -108,7 +116,7 @@ private:
     ToneTraceCurveDescriptionField curveReadout_ { "Curve Readout", "Exact frequency and curve values.", true, false };
     ToneTraceCurveDescriptionField curveDescription_ { "Curve Description", "Reference, Target, and applied correction description.", true, true };
     juce::Label curveDescriptionLabel_;
-    juce::ToggleButton traceButton_ { "Trace Curve" };
+    ToneTraceCheckbox traceButton_ { "Trace Curve" };
     juce::TextButton copyDescriptionButton_ { "Copy Curve Description" };
     int traceIndex_ = 0;
     juce::Label controlsHeading_;

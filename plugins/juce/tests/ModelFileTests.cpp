@@ -133,6 +133,9 @@ int main()
         require(changesLearnedCorrection(model, one), "a single edit was not noticed");
     }
 
+    auto capped = model;
+    capped.nodes[2].gainDb = 29;
+    require(!changesLearnedCorrection(capped, CorrectionEdits{}), "default cap or wider default range caused an edits prompt");
     auto quiet = none;
     quiet.maximumCorrectionDb = 30;
     require(changesLearnedCorrection(model, quiet), "inaudible limit edit ignored");

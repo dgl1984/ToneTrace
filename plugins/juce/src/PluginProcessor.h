@@ -138,6 +138,7 @@ public:
     [[nodiscard]] std::unique_ptr<tonetrace::ProfileSnapshot> profileSnapshotCopy() const;
     [[nodiscard]] tonetrace::IrRenderSettings graphRenderSettings() const;
     [[nodiscard]] double graphMaximumCorrectionDb() const noexcept;
+    [[nodiscard]] std::pair<bool, bool> availableCaptures(const tonetrace::ProfileSnapshot*) const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableReference() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableTarget() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> preMatchTargetCaptureCopy() const;

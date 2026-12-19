@@ -326,6 +326,30 @@ int main(int argc, char** argv)
         }
     }
 
+    processor.setToggleFromUi(tonetrace::product::kBypassIndex, false);
+    {
+        ToneTraceEditor locked(processor);
+        locked.setSize(720, 640);
+        locked.setSnapshotPage(3);
+        locked.snapshotSolo(true);
+        const bool held = locked.snapshotBandSolo() && locked.snapshotLock();
+        locked.setSnapshotPage(1);
+        const auto save = [&](juce::Component& view, juce::String name)
+        {
+            const bool pass = renderAndWritePng(view, output.getChildFile(name), diagnostics).ok;
+            manifest << (pass ? "PASS " : "FAIL ") << name << "\n";
+            ok = ok && pass;
+        };
+        ok = ok && held;
+        save(locked, "locked-model-only.png");
+        for (int i = 0; i < 3; ++i)
+        {
+            auto dialog = locked.snapshotDialog(i);
+            if (dialog) save(*dialog, i == 0 ? "keyboard-help.png" : i == 1 ? "model-export.png" : "solo-export.png");
+            else ok = false;
+        }
+    }
+
     processor.setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, 120.0);
     ToneTraceEditor dense(processor);
     dense.setSize(tonetrace::ui::minimumWidth, tonetrace::ui::minimumHeight);

@@ -125,8 +125,8 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
         g.setFont(type::small());
         g.drawText(label, cell.withTrimmedLeft(26), juce::Justification::centredLeft);
     };
-    item("Reference", colour::warning, false, 115);
-    item("Target", targetColour, true, 95);
+    if (!reference_.empty()) item("Reference", colour::warning, false, 115);
+    if (!target_.empty()) item("Target", targetColour, true, 95);
     item("Correction + gain", colour::accentStrong, false, 165);
     g.setColour(colour::mutedText);
     g.drawText("Auto scale (dB)", legend, juce::Justification::centredRight);

@@ -46,6 +46,9 @@ int main()
     band.onToggleTrace = [&] { traceToggled = !traceToggled; };
     band.onRequestExactEntry = [&](std::size_t) { exactRequested = true; };
     band.setFromProcessor(-6.234);
+    for (int modifier : { int(juce::ModifierKeys::ctrlModifier), int(juce::ModifierKeys::altModifier), int(juce::ModifierKeys::commandModifier) })
+        if (band.keyPressed(juce::KeyPress('N', juce::ModifierKeys(modifier), 'n'))
+            || band.keyPressed(juce::KeyPress(juce::KeyPress::upKey, juce::ModifierKeys(modifier), 0))) return 1;
     band.keyPressed(juce::KeyPress(juce::KeyPress::rightKey));
     if (move != 1 || !near(band.getValue(), -6.234)) return fail("Right changed gain instead of navigating bands");
     band.keyPressed(juce::KeyPress(juce::KeyPress::leftKey));

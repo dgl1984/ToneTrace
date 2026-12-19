@@ -1107,6 +1107,19 @@ void ToneTraceProcessor::neutralizeBand(std::size_t index)
     setBandValueDb(index, 0.0);
 }
 
+// Menu state only. Do not copy spectra or analyse live audio just to open a menu.
+std::pair<bool, bool> ToneTraceProcessor::availableCaptures(const tonetrace::ProfileSnapshot* profile) const
+{
+    const auto phase = phase_.load();
+    const bool live = referenceReady() && (phase == tonetrace::capture::WorkflowPhase::CapturingReference
+                                         || phase == tonetrace::capture::WorkflowPhase::CapturingTarget);
+    const std::lock_guard<std::mutex> guard(manualStateMutex_);
+    return { importedReference_ ? importedReference_->fftSize != 1
+                                : live || (profile && profile->reference.fftSize != 1),
+             importedTarget_ ? importedTarget_->fftSize != 1
+                             : profile && profile->target.fftSize != 1 };
+}
+
 std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableReference() const
 {
     {

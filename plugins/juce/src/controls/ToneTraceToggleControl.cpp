@@ -1,7 +1,7 @@
 #include "ToneTraceToggleControl.h"
 
 ToneTraceToggleControl::ToneTraceToggleControl(const tonetrace::product::ReleasedParameterSpec& spec)
-    : juce::ToggleButton(spec.name)
+    : ToneTraceCheckbox(spec.name)
 {
     jassert(spec.kind == tonetrace::product::ParameterKind::Toggle && !spec.readOnly);
     setName(spec.name);

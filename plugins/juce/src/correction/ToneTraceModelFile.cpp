@@ -149,19 +149,13 @@ bool changesLearnedCorrection(const CorrectionModel& model, const CorrectionEdit
         || std::abs(edits.correctionStrength - defaults.correctionStrength) > 1e-6
         || std::abs(edits.correctionSharpness - defaults.correctionSharpness) > 1e-6
         || std::abs(edits.correctionGainDb) > 1e-5
-        || std::abs(edits.rangeLowHz - model.analysisLowHz) > 0.01
-        || std::abs(edits.rangeHighHz - model.analysisHighHz) > 0.01)
+        || (std::abs(edits.rangeLowHz - model.analysisLowHz) > 0.01
+            && std::abs(edits.rangeLowHz - defaults.rangeLowHz) > 0.01)
+        || (std::abs(edits.rangeHighHz - model.analysisHighHz) > 0.01
+            && std::abs(edits.rangeHighHz - defaults.rangeHighHz) > 0.01))
         return true;
-    if (std::any_of(edits.manualGains.begin(), edits.manualGains.end(),
-                    [](double gain) { return std::abs(gain) > 1.0e-6; }))
-        return true;
-    return std::any_of(model.nodes.begin(), model.nodes.end(), [&](const CorrectionNode& node)
-    {
-        // A node exactly on the edge of the range may fall to either side of it.
-        return node.frequencyHz > model.analysisLowHz * 1.0001
-            && node.frequencyHz < model.analysisHighHz * 0.9999
-            && std::abs(finishedGainDbAt(model, edits, node.frequencyHz) - node.gainDb) > 1.0e-3;
-    });
+    return std::any_of(edits.manualGains.begin(), edits.manualGains.end(),
+                       [](double gain) { return std::abs(gain) > 1.0e-6; });
 }
 
 std::string serializeModelFile(const ModelFile& file)

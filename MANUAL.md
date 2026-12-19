@@ -39,6 +39,35 @@ If an older project automates matching settings, read [Automation and processing
 
 ## Finding your way around
 
+### Keyboard help
+
+Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to close it. Commands apply inside the editor. Finish or cancel a typed value before using shortcuts.
+
+| Key | Action |
+| --- | --- |
+| S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the selected band page. |
+| L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
+| B | Toggle bypass. Switch it off again to resume monitoring. |
+| P or C | Jump to the greatest boost or greatest cut among band controls, excluding global gain. This locates a band, not a peak between bands. |
+| I | Export an impulse response directly from the current selection. |
+| E or M | Export or import a correction model. |
+| O or H | Open Options or Keyboard help. |
+| T or F2 | Toggle Trace Curve. |
+| Space, Shift+Space or Enter | Toggle a focused checkbox in the main editor when the host passes the key through. |
+
+### Using single keys in REAPER
+
+To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in the track FX chain. In the FX menu, check **Send all keyboard input to plug-in**. For a floating effect, open the context menu on its title bar to find the same option.
+
+- **Windows with OSARA:** From the track, press F to open the FX chain. Select Tone Trace EQ with the arrow keys. Press Alt to reach the menu, check the option above if needed, then press F6 to move into the editor. Tab until your screen reader announces a band and its value.
+- **macOS:** Use the FX menu or the floating window's title-bar context menu. Move focus into a band control. The exact VoiceOver keystrokes have not been verified.
+
+**Check focus in a test project.** Adjust a band slightly, then press the number-row **0** or **N** to set the band to 0 dB. This changes the correction. If REAPER jumps to a marker instead, check keyboard focus and the menu setting. A selected effect in the FX list is different from a focused band in its editor.
+
+**Ignore FX chain keyboard shortcuts (send to main window)** routes chain shortcuts toward REAPER. Leave that separate option off while troubleshooting. If you need a REAPER shortcut and the editor receives it, move focus back to the arrange view. Host-global shortcuts and screen reader commands can still take priority.
+
+[REAPER User Guide, FX Window and Keyboard Shortcuts and floating FX options](https://dlx.reaper.fm/userguide/html/) · [Windows keyboard walkthrough from the REAPER accessibility community](https://groups.io/g/rwp/topic/keyboard_shortcuts_in/91965877)
+
 The editor has three kinds of pages:
 
 - **Capture and transfer:** Match Mode, the four workflow buttons, Status, Curve Description, Import, Export, and Options.

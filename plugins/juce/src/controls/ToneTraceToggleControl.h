@@ -3,7 +3,25 @@
 #include <JuceHeader.h>
 #include "../ToneTraceProductCatalog.h"
 
-class ToneTraceToggleControl final : public juce::ToggleButton
+// Use JUCE's native checkbox role and click path in the editor and Options.
+class ToneTraceCheckbox : public juce::ToggleButton
+{
+public:
+    using juce::ToggleButton::ToggleButton;
+    bool keyPressed(const juce::KeyPress& key) override
+    {
+        const auto mods = key.getModifiers();
+        if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
+        if (isEnabled() && (key.isKeyCode(juce::KeyPress::spaceKey) || key.isKeyCode(juce::KeyPress::returnKey)))
+        {
+            setToggleState(!getToggleState(), juce::sendNotificationSync);
+            return true;
+        }
+        return false;
+    }
+};
+
+class ToneTraceToggleControl final : public ToneTraceCheckbox
 {
 public:
     explicit ToneTraceToggleControl(const tonetrace::product::ReleasedParameterSpec&);
