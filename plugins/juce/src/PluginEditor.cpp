@@ -1281,10 +1281,26 @@ void ToneTraceEditor::chooseExport(int kind)
         return;
     }
 
+    if (kind == 3 && processor_.correctionHasEdits())
+    {
+        const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
+        juce::NativeMessageBox::showYesNoCancelBox(
+            juce::MessageBoxIconType::QuestionIcon,
+            "Include your edits in the correction model?",
+            "Yes saves the learned correction together with your band edits, strength, sharpness, gain, limits and range. Opening it needs this version of Tone Trace or a newer one.\n\nNo saves only the learned correction, which older versions can open, too.",
+            this,
+            juce::ModalCallbackFunction::create([safe](int result)
+            {
+                // 1 is Yes, 2 is No, 0 is Cancel.
+                if (safe != nullptr && result != 0) safe->chooseExportAfterConfirmation(3, result == 1);
+            }));
+        return;
+    }
+
     chooseExportAfterConfirmation(kind);
 }
 
-void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
+void ToneTraceEditor::chooseExportAfterConfirmation(int kind, bool withEdits)
 {
     if (fileChooser_ != nullptr)
     {
@@ -1297,7 +1313,7 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
     fileChooser_ = std::make_unique<juce::FileChooser>("Export from Tone Trace", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName), extension);
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safe, kind](const juce::FileChooser& chooser)
+        [safe, kind, withEdits](const juce::FileChooser& chooser)
         {
             if (safe == nullptr) return;
             auto file = chooser.getResult();
@@ -1326,9 +1342,9 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
                 }
                 else
                 {
-                    const auto snapshot = safe->processor_.profileSnapshotCopy();
-                    if (snapshot == nullptr) throw std::runtime_error("No learned correction model is available to export yet.");
-                    snapshot->uncappedModel.save(toneTraceFilesystemPath(file));
+                    const auto model = safe->processor_.exportableModel(withEdits);
+                    if (!model.has_value()) throw std::runtime_error("No learned correction model is available to export yet.");
+                    tonetrace::jucebridge::saveModelFile(toneTraceFilesystemPath(file), *model);
                 }
                 static constexpr const char* completed[] {
                     "Impulse response exported.",
@@ -1336,7 +1352,8 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind)
                     "Target curve exported.",
                     "Correction model exported."
                 };
-                safe->announceTransferResult(completed[juce::jlimit(0, 3, kind)], false);
+                safe->announceTransferResult(withEdits ? "Correction model with your edits exported."
+                                                       : completed[juce::jlimit(0, 3, kind)], false);
             }
             catch (const std::exception& e) { safe->announceTransferResult("Export failed: " + juce::String::fromUTF8(e.what()), true); }
             safe->fileChooser_.reset();
@@ -1363,9 +1380,15 @@ void ToneTraceEditor::chooseImport(int kind)
             try
             {
                 ToneTraceTransferResult result;
+                bool hasEdits = false;
                 if (kind == 0) result = safe->processor_.importReference(tonetrace::loadSpectrumCapture(toneTraceFilesystemPath(file)));
                 else if (kind == 1) result = safe->processor_.importTarget(tonetrace::loadSpectrumCapture(toneTraceFilesystemPath(file)));
-                else result = safe->processor_.importModel(tonetrace::CorrectionModel::load(toneTraceFilesystemPath(file)));
+                else
+                {
+                    const auto model = tonetrace::jucebridge::loadModelFile(toneTraceFilesystemPath(file));
+                    hasEdits = model.edits.has_value();
+                    result = safe->processor_.importModel(model.model, hasEdits ? &*model.edits : nullptr);
+                }
                 if (!result.ok) safe->announceTransferResult("Import failed: " + result.message, true);
                 else
                 {
@@ -1374,7 +1397,8 @@ void ToneTraceEditor::chooseImport(int kind)
                         "Target curve imported.",
                         "Correction model imported."
                     };
-                    auto message = juce::String(completed[juce::jlimit(0, 2, kind)]);
+                    auto message = juce::String(hasEdits ? "Correction model imported with its edits."
+                                                         : completed[juce::jlimit(0, 2, kind)]);
                     if (!result.message.isEmpty()) message << " " << result.message;
                     safe->announceTransferResult(message, false);
                 }

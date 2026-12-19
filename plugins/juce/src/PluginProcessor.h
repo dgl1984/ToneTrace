@@ -17,6 +17,7 @@
 #include "ToneTraceProductCatalog.h"
 #include "capture/ToneTraceCaptureModel.h"
 #include "correction/ToneTraceCorrectionController.h"
+#include "correction/ToneTraceModelFile.h"
 #include "tone/ToneTraceNotificationTone.h"
 #include "tone/ToneTraceOutputBypass.h"
 #include "platform/ToneTraceStoppedTransportTone.h"
@@ -140,6 +141,10 @@ public:
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableTarget() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> preMatchTargetCaptureCopy() const;
     [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse() const;
+    // The learned correction, on request with everything the user changed about it.
+    [[nodiscard]] std::optional<tonetrace::jucebridge::ModelFile> exportableModel(bool withEdits) const;
+    // Whether the two differ, so that the user has to choose.
+    [[nodiscard]] bool correctionHasEdits() const;
     [[nodiscard]] std::vector<double> manualGainsCopy() const;
     [[nodiscard]] int bandCount() const noexcept;
     [[nodiscard]] std::pair<double, double> bandFrequencyRangeHz() const;
@@ -155,7 +160,10 @@ public:
 
     [[nodiscard]] ToneTraceTransferResult importReference(const tonetrace::SpectrumCapture& capture);
     [[nodiscard]] ToneTraceTransferResult importTarget(const tonetrace::SpectrumCapture& capture);
-    [[nodiscard]] ToneTraceTransferResult importModel(const tonetrace::CorrectionModel& model);
+    // Edits that come with the model replace the current ones. Without them the
+    // rendering controls stay as they are and manual band edits are cleared.
+    [[nodiscard]] ToneTraceTransferResult importModel(const tonetrace::CorrectionModel& model,
+        const tonetrace::jucebridge::CorrectionEdits* edits = nullptr);
 
 private:
     struct StateParameterRecord

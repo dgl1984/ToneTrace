@@ -2,6 +2,11 @@
 
 Changes to Tone Trace EQ, with the newest first.
 
+## [Unreleased]
+
+- **Export → Correction Model** can include your edits: band edits, Correction Strength, Q / Sharpness, Correction Gain, Maximum Correction or Full Correction Range, and the Correction Range. Tone Trace asks when there are any, and importing the file restores them.
+- Such a file has version 2 of the model format and cannot be opened by Tone Trace 1.3 and earlier. It also lists the finished curve, so that other programs can read what is heard. A model without edits is written exactly as before.
+
 ## [1.3]
 
 - Renamed Capture Reference to Learn Reference in the editor, spoken button label, and host workflow text to match Learn Target. Capture behavior is unchanged.

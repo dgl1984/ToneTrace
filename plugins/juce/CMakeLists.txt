@@ -91,6 +91,16 @@ target_include_directories(ToneTraceCorrectionControllerTests PRIVATE
   "${TONETRACE_RELEASE_INCLUDE}"
 )
 
+add_executable(ToneTraceModelFileTests
+  tests/ModelFileTests.cpp
+  src/correction/ToneTraceModelFile.cpp
+  ${TONETRACE_RELEASE_ENGINE}
+)
+target_include_directories(ToneTraceModelFileTests PRIVATE
+  src
+  "${TONETRACE_RELEASE_INCLUDE}"
+)
+
 add_executable(ToneTraceNotificationToneTests
   tests/NotificationToneTests.cpp
   src/tone/ToneTraceNotificationTone.cpp
@@ -152,6 +162,7 @@ target_sources(ToneTraceProcessorStateTests PRIVATE
   ${TONETRACE_DESCRIPTION_SOURCES}
   src/capture/ToneTraceCaptureModel.cpp
   src/correction/ToneTraceCorrectionController.cpp
+  src/correction/ToneTraceModelFile.cpp
   src/tone/ToneTraceNotificationTone.cpp
   src/tone/ToneTraceOutputBypass.cpp
   ${TONETRACE_PLATFORM_SOURCES}
@@ -224,6 +235,7 @@ target_sources(ToneTraceEQ PRIVATE
   ${TONETRACE_DESCRIPTION_SOURCES}
   src/capture/ToneTraceCaptureModel.cpp
   src/correction/ToneTraceCorrectionController.cpp
+  src/correction/ToneTraceModelFile.cpp
   src/tone/ToneTraceNotificationTone.cpp
   src/tone/ToneTraceOutputBypass.cpp
   ${TONETRACE_PLATFORM_SOURCES}
@@ -335,7 +347,8 @@ install(FILES "${CLAP_JUCE_EXTENSIONS_DIR}/clap-libs/clap-helpers/LICENSE"
 enable_testing()
 foreach(testTarget IN ITEMS ToneTraceProductCatalogTests ToneTraceCaptureModelTests
     ToneTraceReleasedEngineTests ToneTraceReleasedRealtimeTests
-    ToneTraceCorrectionControllerTests ToneTraceNotificationToneTests
+    ToneTraceCorrectionControllerTests ToneTraceModelFileTests
+    ToneTraceNotificationToneTests
     ToneTraceOutputBypassTests ToneTraceBandPageLayoutTests
     ToneTraceKeyboardControlTests ToneTraceProcessorStateTests)
   add_test(NAME ${testTarget} COMMAND ${testTarget})
@@ -356,6 +369,7 @@ target_sources(ToneTraceVisualSnapshots PRIVATE
   ${TONETRACE_DESCRIPTION_SOURCES}
   src/capture/ToneTraceCaptureModel.cpp
   src/correction/ToneTraceCorrectionController.cpp
+  src/correction/ToneTraceModelFile.cpp
   src/tone/ToneTraceNotificationTone.cpp
   src/tone/ToneTraceOutputBypass.cpp
   ${TONETRACE_PLATFORM_SOURCES}

@@ -68,7 +68,7 @@ private:
     void showExportMenu();
     void showImportMenu();
     void chooseExport(int kind);
-    void chooseExportAfterConfirmation(int kind);
+    void chooseExportAfterConfirmation(int kind, bool withEdits = false);
     void chooseImport(int kind);
     void showOptionsDialog();
     void announceTransferResult(const juce::String& text, bool error);

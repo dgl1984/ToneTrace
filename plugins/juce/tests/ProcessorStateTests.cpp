@@ -930,9 +930,109 @@ void testConcurrentHostParameterChanges()
     editor.removeFromDesktop();
 }
 
+// What is heard survives an export with edits; an export without them holds the
+// learned correction and nothing else.
+void testModelExportWithEdits()
+{
+    using namespace tonetrace::product;
+    const auto settle = [](ToneTraceProcessor& processor)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+        do juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+        while (processor.analysisBusy() && std::chrono::steady_clock::now() < deadline);
+    };
+    const auto heard = [](const ToneTraceProcessor& processor)
+    {
+        const auto audio = processor.exportableImpulseResponse();
+        require(audio.has_value(), "no impulse response to compare");
+        return audio->channels.front();
+    };
+    const auto same = [](const std::vector<double>& a, const std::vector<double>& b)
+    {
+        if (a.size() != b.size()) return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (!near(a[i], b[i], 1.0e-6)) return false;
+        return true;
+    };
+
+    tonetrace::CorrectionModel model;
+    model.mode = tonetrace::MatchMode::Voice;
+    model.analysisLowHz = 10.0;
+    model.analysisHighHz = 20000.0;
+    for (int i = 0; i <= 60; ++i)
+        model.nodes.push_back({ 10.0 * std::pow(2000.0, i / 60.0), 8.0 * std::sin(i * 0.25), 0.9 });
+
+    ToneTraceProcessor source;
+    source.prepareToPlay(48000.0, 512);
+    source.setToggleFromUi(kToneNotificationsIndex, false);
+    require(!source.correctionHasEdits() && !source.exportableModel(true).has_value(),
+            "edits were reported without a correction");
+    require(source.importModel(model).ok, "model import failed");
+    settle(source);
+    require(!source.correctionHasEdits(), "an untouched correction was reported as edited");
+    const auto learned = heard(source);
+
+    source.setContinuousFromUi(kCorrectionResolutionIndex, 24.0);
+    source.setContinuousFromUi(kCorrectionStrengthIndex, 0.5);
+    source.setContinuousFromUi(kCorrectionSharpnessIndex, 1.25);
+    source.setContinuousFromUi(kCorrectionGainIndex, 3.0);
+    source.setContinuousFromUi(kMaximumCorrectionIndex, 5.0);
+    source.setContinuousFromUi(kCorrectionRangeLowIndex, 60.0);
+    source.setContinuousFromUi(kCorrectionRangeHighIndex, 12000.0);
+    settle(source);
+    source.setBandValueDb(13, 4.5);
+    settle(source);
+    require(source.correctionHasEdits(), "edits were not reported");
+    const auto edited = heard(source);
+    require(!same(learned, edited), "the edits changed nothing");
+
+    const auto roundTrip = [&source](bool withEdits)
+    {
+        const auto file = source.exportableModel(withEdits);
+        require(file.has_value(), "model was not exportable");
+        return tonetrace::jucebridge::deserializeModelFile(tonetrace::jucebridge::serializeModelFile(*file));
+    };
+
+    // Into an instance with other settings of its own.
+    const auto withEdits = roundTrip(true);
+    require(withEdits.edits.has_value(), "edits were not exported");
+    ToneTraceProcessor target;
+    target.prepareToPlay(48000.0, 512);
+    target.setToggleFromUi(kToneNotificationsIndex, false);
+    target.setContinuousFromUi(kCorrectionStrengthIndex, -0.75);
+    target.setToggleFromUi(kFullCorrectionRangeIndex, true);
+    target.setContinuousFromUi(kCorrectionRangeHighIndex, 40.0);
+    require(target.importModel(withEdits.model, &*withEdits.edits).ok, "model with edits was refused");
+    require(same(edited, heard(target)), "the edited correction sounds different after import");
+    settle(target);
+    require(same(edited, heard(target)), "the edited correction did not last");
+    require(target.manualGainsCopy() == source.manualGainsCopy(), "band edits changed");
+    for (const auto index : { kMaximumCorrectionIndex, kCorrectionStrengthIndex, kCorrectionResolutionIndex,
+                              kCorrectionRangeLowIndex, kCorrectionRangeHighIndex,
+                              kCorrectionSharpnessIndex, kCorrectionGainIndex })
+        require(near(target.continuousValue(index), source.continuousValue(index), 1.0e-2), "a setting changed");
+    require(!target.toggleValue(kFullCorrectionRangeIndex), "Full Correction Range did not follow the file");
+
+    const auto learnedOnly = roundTrip(false);
+    require(!learnedOnly.edits.has_value(), "edits were exported without being asked for");
+    ToneTraceProcessor plain;
+    plain.prepareToPlay(48000.0, 512);
+    plain.setToggleFromUi(kToneNotificationsIndex, false);
+    require(plain.importModel(learnedOnly.model).ok, "learned model was refused");
+    settle(plain);
+    require(same(learned, heard(plain)), "the learned correction changed");
+
+    auto wrongBands = *withEdits.edits;
+    wrongBands.manualGains.push_back(0.0);
+    require(!target.importModel(withEdits.model, &wrongBands).ok, "edits for other bands were accepted");
+    require(same(edited, heard(target)), "a refused import changed the correction");
+    for (auto* processor : { &source, &target, &plain }) processor->releaseResources();
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testModelExportWithEdits();
     testConcurrentHostParameterChanges();
     using namespace tonetrace::product;
 
