@@ -762,6 +762,23 @@ void testRestoredEditorControls()
         if (auto* slider = dynamic_cast<ToneTraceParameterSlider*>(child);
             slider != nullptr && slider->isVisible()) resolution = slider;
     require(resolution != nullptr, "band page resolution control missing");
+    const auto initialBands = processor.bandCount();
+    const auto range = processor.soloSelection();
+    const juce::ModifierKeys voiceOver(juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier);
+    require(!resolution->keyPressed(juce::KeyPress(juce::KeyPress::rightKey, voiceOver, 0)),
+            "Resolution intercepted VoiceOver navigation");
+    require(editor.keyPressed(juce::KeyPress('R')) && resolution->isVisible(),
+            "Resolution shortcut on band page");
+    editor.setSnapshotPage(1);
+    require(!resolution->isVisible(), "Resolution must start hidden on Capture");
+    require(!editor.keyPressed(juce::KeyPress('R', voiceOver, 0)) && !resolution->isVisible(),
+            "VoiceOver R changed page");
+    require(editor.keyPressed(juce::KeyPress('R')) && resolution->isVisible()
+            && !resolution->getBounds().isEmpty() && resolution->getWantsKeyboardFocus(),
+            "R from Capture must reveal focusable Resolution");
+    require(editor.keyPressed(juce::KeyPress('R')) && processor.bandCount() == initialBands
+            && processor.soloSelection() == range, "R changed resolution or solo");
+    editor.setSnapshotPage(3);
     require(resolution->keyPressed(juce::KeyPress(juce::KeyPress::returnKey)),
             "band page resolution exact entry failed");
     bool visibleExactEntry = false;
@@ -771,6 +788,7 @@ void testRestoredEditorControls()
             visibleExactEntry = !field->getBounds().isEmpty()
                 && editor.getLocalBounds().contains(field->getBounds());
     require(!editor.keyPressed(juce::KeyPress('S')), "single-letter command stole exact entry");
+    require(!editor.keyPressed(juce::KeyPress('R')), "R stole exact entry");
     require(visibleExactEntry, "band page exact entry was invisible or outside editor");
 }
 }
@@ -1160,6 +1178,52 @@ void testSoloLifetimeAndReading()
         require(editor.snapshotBandSolo() && editor.snapshotLock(), "could not lock solo");
         original = a.soloSelection();
         auto& field = editor.snapshotFrequency();
+        // JUCE constructs accessibility handlers only for components with a native peer.
+        editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        using Role = juce::AccessibilityRole;
+        const auto checkControl = [&](const juce::String& title, Role role)
+        {
+            for (auto* child : editor.getChildren())
+            {
+                if (child->getTitle() != title) continue;
+                const auto* handler = child->getAccessibilityHandler();
+                require(child->isVisible() && child->isEnabled() && child->getWantsKeyboardFocus()
+                        && child->getExplicitFocusOrder() > 0, "control missing from focus order");
+                require(handler != nullptr, ("no accessibility handler for " + title).toRawUTF8());
+                require(handler->getRole() == role, ("incorrect role for " + title).toRawUTF8());
+                require(handler->getTitle() == title
+                        && handler->getHelp().isNotEmpty(), ("missing accessible title or help for " + title).toRawUTF8());
+                if (role == Role::button)
+                    require(handler->getActions().contains(juce::AccessibilityActionType::press),
+                            "missing accessible press action");
+                if (role == Role::toggleButton)
+                {
+                    require(handler->getActions().contains(juce::AccessibilityActionType::toggle),
+                            "missing accessible toggle action");
+                    require(handler->getCurrentState().isChecked(), "solo state not exposed");
+                }
+                return;
+            }
+            require(false, "accessible control not found");
+        };
+        checkControl("Solo selected band", Role::toggleButton);
+        checkControl("Lock solo", Role::toggleButton);
+        checkControl("Find nearest frequency (F)", Role::button);
+        checkControl("Go to greatest positive boost (P)", Role::button);
+        checkControl("Go to greatest negative cut (C)", Role::button);
+        checkControl("Keyboard help (H)", Role::button);
+        const juce::ModifierKeys vo(juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier);
+        require(!editor.keyPressed(juce::KeyPress('F', vo, 0)) && !field.isVisible(), "intercepted VoiceOver Find");
+        require(editor.keyPressed(juce::KeyPress('F')), "open search for accessibility checks");
+        checkControl("Find nearest frequency in Hz or kHz", Role::editableText);
+        checkControl("Go to nearest band", Role::button);
+        checkControl("Cancel frequency search", Role::button);
+        require(!editor.keyPressed(juce::KeyPress('R')) && field.isVisible(), "R stole frequency entry");
+        require(!editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey, vo, 0))
+                && field.isVisible(), "intercepted VoiceOver Escape");
+        require(editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && !field.isVisible(),
+                "plain Escape must close search");
+        editor.removeFromDesktop();
         for (auto entry : { "1k", "1 kHz", "1000 Hz", "1.0K" })
         {
             require(editor.keyPressed(juce::KeyPress('F')) && field.isVisible(), "frequency shortcut");

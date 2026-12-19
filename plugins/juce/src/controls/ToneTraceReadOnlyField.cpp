@@ -8,6 +8,8 @@ ToneTraceReadOnlyField::ToneTraceReadOnlyField(const juce::String& name,
     setName(name);
     setTitle(name);
     setDescription(description);
+    setHelpText(description);
+    setTooltip(description);
     setAccessible(true);
     setWantsKeyboardFocus(true);
     setReadOnly(true);

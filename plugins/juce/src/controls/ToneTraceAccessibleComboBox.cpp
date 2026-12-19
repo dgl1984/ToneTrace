@@ -2,6 +2,8 @@
 
 bool ToneTraceAccessibleComboBox::keyPressed(const juce::KeyPress& key)
 {
+    const auto mods = key.getModifiers();
+    if (mods.isCtrlDown() && mods.isAltDown()) return false; // VoiceOver navigation
     const auto code = key.getKeyCode();
     if (code == juce::KeyPress::homeKey)
     {

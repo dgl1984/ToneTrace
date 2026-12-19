@@ -1,7 +1,7 @@
-# Building and testing Tone Trace 1.3 from source
+# Building and testing Tone Trace 2.0 from source
 
-`VERSION` is the machine-readable package version (`1.3.0`). The public release
-name is `1.3`. The source tree contains one plug-in implementation under
+`VERSION` is the machine-readable package version (`2.0.0`). The public release
+name is `2.0`. The source tree contains one plug-in implementation under
 `plugins/juce`; there is no legacy wrapper fallback.
 
 ## Source layout
@@ -74,6 +74,25 @@ No separate macOS parameter implementation or accessibility rewrite is required.
 
 For manual verification on a Mac with VoiceOver:
 
+- In AU, VST3 and CLAP hosts, try both Tab navigation and VoiceOver navigation.
+  Check that Control+Option commands leave the editor state unchanged.
+- Activate Solo and Lock with VoiceOver. Check the spoken checkbox names,
+  checked states and selected range. Turn Solo off and verify Lock clears
+  and becomes unavailable. Reopen a saved project with Solo locked.
+- Press R from Capture, Correction and a band page. Verify that VoiceOver
+  announces Correction Resolution and the current band count. Check that
+  Control+Option+Arrow leaves the count unchanged. R should stay in the
+  text field during Find or exact entry.
+- Open Find, enter 1k and activate Go. Verify focus lands on the nearest
+  band and the band number, frequency and gain are spoken. Try invalid input,
+  then Cancel and Escape separately. Verify focus returns to the invoking
+  control and the locked range stays unchanged.
+- Test Positive boost and Negative cut on edited and flat curves. Check
+  the spoken result and keyboard focus. Open Keyboard help, read the text
+  with VoiceOver, then close it and check that focus returns to the editor.
+- Record the macOS version, host, plug-in format and spoken results.
+  Passing JUCE handler tests alone cannot confirm VoiceOver speech.
+
 - In each available format, verify Maximum Correction, Strength, Range Low/High,
   Q / Sharpness, and Full Correction Range appear in the host parameter interface.
   In REAPER with OSARA, verify they can be reached and adjusted through its effects
@@ -118,8 +137,8 @@ shared runners. Unsupported-feature skips are reported. Validation is serial.
 To run the same checks against a local staged package, use PowerShell:
 
 ```powershell
-./tools/validate_windows_package.ps1 -Validator pluginval -StageDirectory dist/ToneTrace_EQ_1.3.0_Windows_x64
-./tools/validate_windows_package.ps1 -Validator clap-validator -StageDirectory dist/ToneTrace_EQ_1.3.0_Windows_x64
+./tools/validate_windows_package.ps1 -Validator pluginval -StageDirectory dist/ToneTrace_EQ_2.0.0_Windows_x64
+./tools/validate_windows_package.ps1 -Validator clap-validator -StageDirectory dist/ToneTrace_EQ_2.0.0_Windows_x64
 ```
 
 Complete real-host listening, project save/reload, duplicate/moved instance checks,

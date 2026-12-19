@@ -322,6 +322,14 @@ if(APPLE)
   install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/ToneTraceEQ_artefacts/$<CONFIG>/AU/Tone Trace EQ.component"
     DESTINATION plugins/au COMPONENT Release)
 endif()
+if(WIN32)
+  set(nvda_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/nvda")
+  foreach(folder IN ITEMS plugins/clap "plugins/vst3/Tone Trace EQ.vst3/Contents/x86_64-win")
+    install(FILES "${nvda_dir}/nvdaControllerClient.dll" DESTINATION "${folder}" COMPONENT Release)
+  endforeach()
+  install(FILES "${nvda_dir}/license.txt" "${nvda_dir}/readme.md"
+    DESTINATION licenses/nvda COMPONENT Release)
+endif()
 install(FILES "${CLAP_JUCE_EXTENSIONS_DIR}/LICENSE.md"
   DESTINATION licenses/clap-juce-extensions COMPONENT Release)
 get_target_property(juceCoreDir juce::juce_core INTERFACE_JUCE_MODULE_PATH)

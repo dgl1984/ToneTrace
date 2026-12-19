@@ -39,6 +39,8 @@ A Model saves the EQ. To save the Reference or Target for another match, export 
 
 ### Install the format your host uses
 
+The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.0 has not been tested by hand on a Mac or with VoiceOver.**
+
 The Windows package supports Windows 10/11 x64. Extract it, then copy either or both formats:
 
 - **CLAP** — Copy `Tone Trace EQ.clap` and the supplied `nvdaControllerClient.dll` together into `C:\Program Files\Common Files\CLAP\`. Keep the DLL beside the plug-in for NVDA announcements.
@@ -65,6 +67,7 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 | S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the selected band page. |
 | L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
 | B | Toggle bypass. Switch it off again to resume monitoring. |
+| R | Focus Correction Resolution. From Capture, this opens the Correction page. |
 | F | Find the nearest band by frequency. Enter a value such as `1000`, `1k` or `1.5 kHz` and press Enter. Escape cancels. |
 | P | Jump to the band with the greatest positive boost. |
 | C | Jump to the band with the greatest negative cut. |
@@ -85,7 +88,7 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 
 Use the arrow keys in Keyboard help, Workflow Status, Curve Readout and Curve Description. Home and End move to line boundaries. Hold Shift to select text. On Windows, Ctrl+Left or Right moves by word, Ctrl+Home or End jumps to the start or end, Ctrl+A selects all and Ctrl+C copies. On macOS use Option for word movement and Command for selection, copying and document navigation. Use Tab to leave a field.
 
-On Windows this test package includes the official NV Access 64-bit controller library beside each plug-in binary. Keep it there for direct NVDA speech. If it is unavailable, Tone Trace uses Windows accessibility notifications. On macOS it uses native accessibility announcements.
+On Windows the release package includes the official NV Access 64-bit controller library beside each plug-in binary. Keep it there for direct NVDA speech. If it is unavailable, Tone Trace uses Windows accessibility notifications. On macOS it uses native accessibility announcements.
 
 ### Using single keys in REAPER
 
@@ -303,6 +306,8 @@ The bands also work before you capture anything. A new instance starts with 30 b
 
 ### Correction Resolution
 
+Press **R** to focus the Correction Resolution slider without changing its value. From Capture, Tone Trace opens Correction. On a band page, you stay on that page. Use the arrow keys to adjust the band count or press **Enter** to type a value. The shortcut is inactive during frequency search and exact entry.
+
 Range: **1 to 120 bands**. Default: **30**.
 
 Controls the number of editable trace bands. Tone Trace keeps a finer version of the captured relationship underneath; this control determines the manual editing grid you work with.
@@ -467,6 +472,19 @@ Use **Import** and **Export** on Capture and transfer to save or load a Referenc
 To share a learned match with someone using Tone Trace 1.3 or earlier, choose **Learned only**. This saves a version 1 Model without your adjustments. An unedited match already saves in that format.
 
 A Model contains neither the Reference nor the Target. To let someone redo the match, send both curve files. Use names such as `Narration Reference.tts` and `Narration Target.tts` so the recipient can tell them apart.
+
+### Using a Tone Trace Model in Tonal Alloy
+
+[Tonal Alloy](https://github.com/Nick6489/TonalAlloy) lets you turn a Tone Trace match into a few EQ bands you can adjust and automate in your DAW. Suppose you matched a replacement line of narration to the surrounding dialogue. The voice now sounds right, but a few consonants sound too bright. In Tonal Alloy, you can automate the gain of a high-frequency band for those words while leaving the rest of the line alone.
+
+1. In Tone Trace, choose the file that suits your goal.
+   - **Start with the learned match.** Press **E** or choose **Export → Correction Model**. Choose **Learned only** if prompted. An unedited match saves directly. This gives Tonal Alloy a version 1 `.ttm` file without your manual adjustments or Correction Strength setting.
+   - **Start with the sound you have now.** Turn Solo off to export the full mix, then press **I** to export a `.wav` impulse response. This includes Correction Strength and your band edits. Use this route for manual EQ too. **Include edits** and manual EQ save version 2 Models. Tonal Alloy plans to support version 2 Models at release. With a build that supports them, you can open the edited or manual `.ttm` directly in step 2. If your build reports a newer Model version, use the WAV instead.
+2. Open Tonal Alloy on the Target track. Start with a flat EQ if you want to compare the two plug-ins directly. Tonal Alloy adds the imported bands to any already in use.
+3. Press **Ctrl+O** in Tonal Alloy and select the file. Compare the offered band counts and their reported differences from the original curve. Fewer bands give you fewer controls to manage. More bands can follow finer details.
+4. Bypass Tone Trace before listening through Tonal Alloy so you apply the correction only once. To compare, switch between the two plug-ins with only one active at a time. Adjust or automate the bands you want to change.
+
+Tonal Alloy approximates the curve, even when you import a WAV. Keep Tone Trace active and bypass Tonal Alloy if you need the exact response. Nick's [Curves of Tone Trace](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md) guide explains how the fit works and reports his measurements.
 
 ### Export a curve or impulse response
 
@@ -659,7 +677,9 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 
 ## Credits
 
-**[Victor Tsaran (vick08)](https://github.com/vick08)** contributed the macOS port, including universal Audio Unit, VST3, and CLAP builds for Apple Silicon and Intel Macs, installer packaging, and macOS build and validation checks in GitHub Actions.
+**[Victor Tsaran (vick08)](https://github.com/vick08)** contributed the macOS port, including universal Audio Unit, VST3, and CLAP builds for Apple Silicon and Intel Macs, installer packaging, and macOS build and validation checks in GitHub Actions. His VoiceOver work established the accessibility patterns used by the editor, including native macOS announcements.
+
+Thanks to **[Nick (Nick6489)](https://github.com/Nick6489)** for adding Tone Trace curve import to **[Tonal Alloy](https://github.com/Nick6489/TonalAlloy)**. See the [Tonal Alloy guide](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md) for import instructions.
 
 Tone Trace was inspired by **[Spectrum Matcher](https://geraintluff.github.io/jsfx/)**, a REAPER JSFX by **Geraint Luff** that analyzes the spectral difference between an input and a reference and can apply an EQ correction from that comparison. Using Spectrum Matcher planted the seed for Tone Trace’s original match-EQ concept. Tone Trace later grew in its own direction because I wanted a more accessible capture workflow, an editable correction model, and tools for importing/exporting curves created by Tone Trace.
 

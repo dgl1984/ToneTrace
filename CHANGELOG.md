@@ -4,6 +4,7 @@ Changes to Tone Trace EQ, with the newest first.
 
 ## [2.0]
 
+- Press R to focus Correction Resolution without changing the band count.
 - Find the nearest frequency with F. Jump to the greatest positive boost or negative cut with P or C. Press H for keyboard help.
 - Solo a band or band page with S. Lock its range with L. Solo affects renders and can be included in an impulse response.
 - Save and reopen manual EQ as a version 2 Model. Curve Description reports separate boosts and cuts and where they reach their strongest points.

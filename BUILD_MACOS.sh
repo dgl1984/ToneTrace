@@ -58,6 +58,7 @@ cmake --build "$BUILD" --parallel "$JOBS" --target \
     ToneTraceReleasedEngineTests \
     ToneTraceReleasedRealtimeTests \
     ToneTraceCorrectionControllerTests \
+    ToneTraceModelFileTests \
     ToneTraceNotificationToneTests \
     ToneTraceOutputBypassTests \
     ToneTraceBandPageLayoutTests \

@@ -48,6 +48,7 @@ public:
             "B    Toggle bypass\n"
             "T    Toggle Trace Curve\n"
             "F2    Toggle Trace Curve\n"
+            "R    Focus Correction Resolution\n"
             "F    Find nearest band. Type 1k or 1000 Hz and press Enter.\n"
             "P    Greatest positive boost\n"
             "C    Greatest negative cut\n\n"
@@ -70,7 +71,8 @@ public:
         keys.applyFontToAllText(tonetrace::ui::type::section());
         keys.setExplicitFocusOrder(1);
         close.setExplicitFocusOrder(2);
-        close.onClick = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState(0); };
+        close.setTitle("Close keyboard help");
+        close.onCommand = [this] { if (auto* w = findParentComponentOfClass<juce::DialogWindow>()) w->exitModalState(0); };
         addAndMakeVisible(keys);
         addAndMakeVisible(close);
         resized();
@@ -83,7 +85,7 @@ public:
         keys.setBounds(area);
     }
     ToneTraceReadOnlyField keys { "Keyboard shortcuts", "Use arrow keys to read. Escape closes help.", true };
-    juce::TextButton close { "Close" };
+    ToneTraceCommandButton close { "Close", "Close keyboard help and return to the editor." };
 };
 
 struct ToneTraceOptionsValues
@@ -318,10 +320,10 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     // nested focus-container experiment, no startup focus grab, no REAPER wrapper
     // manipulation, and direct interactive children.
     setAccessible(true);
-    setTitle("Tone Trace 1.3");
+    setTitle("Tone Trace 2.0");
     setDescription("Tone Trace EQ. Capture, correction, band editing, curve inspection, import and export.");
 
-    heading_.setText("Tone Trace 1.3", juce::dontSendNotification);
+    heading_.setText("Tone Trace 2.0", juce::dontSendNotification);
     heading_.setFont(type::title());
     heading_.setColour(juce::Label::textColourId, colour::text);
     heading_.setJustificationType(juce::Justification::centredLeft);
@@ -339,8 +341,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     addAndMakeVisible(subtitle_);
 
     solo_.setTitle("Solo selected band");
-    solo_.setDescription("Listen to the focused band or the selected band page. Switch off for the full mix.");
-    solo_.setWantsKeyboardFocus(true);
+    solo_.setDescription("Listen to the focused band or the selected band page. Switch off for the full mix. Shortcut S.");
     solo_.setColour(juce::ToggleButton::textColourId, colour::accentStrong);
     solo_.setColour(juce::ToggleButton::tickColourId, colour::accentStrong);
     solo_.onClick = [this]
@@ -361,6 +362,12 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     addAndMakeVisible(solo_);
     lock_.setTitle("Lock solo");
     lock_.setDescription("Keep the current frequency range while navigating. Shortcut L.");
+    for (auto* toggle : { &solo_, &lock_ })
+    {
+        toggle->setWantsKeyboardFocus(true);
+        toggle->setHelpText(toggle->getDescription());
+        toggle->setTooltip(toggle->getDescription());
+    }
     lock_.setEnabled(false);
     lock_.onClick = [this]
     {
@@ -372,24 +379,30 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     };
     addAndMakeVisible(lock_);
     find_.setTitle("Find nearest frequency (F)");
-    find_.onClick = [this] { showFind(true); };
+    find_.onCommand = [this] { showFind(true); };
     frequency_.setTitle("Find nearest frequency in Hz or kHz");
     frequency_.setName(frequency_.getTitle());
+    frequency_.setDescription("Enter a frequency such as 1k or 1000 Hz. Return finds the nearest band. Escape cancels.");
+    frequency_.setHelpText(frequency_.getDescription());
+    frequency_.setTooltip(frequency_.getDescription());
+    frequency_.setTabKeyUsedAsCharacter(false);
+    go_.setTitle("Go to nearest band");
+    cancelFind_.setTitle("Cancel frequency search");
     frequency_.setTextToShowWhenEmpty("Frequency, e.g. 1k or 1000 Hz", colour::mutedText);
     frequency_.setColour(juce::TextEditor::backgroundColourId, colour::panelRaised);
     frequency_.setColour(juce::TextEditor::textColourId, colour::text);
     frequency_.setFont(type::small());
-    frequency_.onReturnKey = go_.onClick = [this] { jumpFrequency(); };
-    frequency_.onEscapeKey = cancelFind_.onClick = [this] { showFind(false); };
+    frequency_.onReturnKey = go_.onCommand = [this] { jumpFrequency(); };
+    frequency_.onEscapeKey = cancelFind_.onCommand = [this] { showFind(false); };
     addChildComponent(frequency_);
     addChildComponent(go_);
     addChildComponent(cancelFind_);
     boost_.setTitle("Go to greatest positive boost (P)");
     cut_.setTitle("Go to greatest negative cut (C)");
     help_.setTitle("Keyboard help (H)");
-    boost_.onClick = [this] { jumpExtreme(true); };
-    cut_.onClick = [this] { jumpExtreme(false); };
-    help_.onClick = [this] { showKeyboardHelp(); };
+    boost_.onCommand = [this] { jumpExtreme(true); };
+    cut_.onCommand = [this] { jumpExtreme(false); };
+    help_.onCommand = [this] { showKeyboardHelp(); };
     for (auto* b : { &find_, &boost_, &cut_, &help_ }) addAndMakeVisible(*b);
     pageSelector_.onPageChanged = [this](int pageIndex, bool userInitiated)
     {
@@ -1049,7 +1062,7 @@ void ToneTraceEditor::showFind(bool open)
     }
     else if (beforeFind_ && isParentOf(beforeFind_) && beforeFind_->isShowing())
         beforeFind_->grabKeyboardFocus();
-    else if (beforeFind_ && isShowing()) find_.grabKeyboardFocus();
+    else if (isShowing()) find_.grabKeyboardFocus();
 }
 
 void ToneTraceEditor::jumpFrequency()
@@ -1121,13 +1134,14 @@ void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
 bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* origin)
 {
     if ((exactEditor_ && exactEditor_->isVisible()) || isCurrentlyBlockedByAnotherModalComponent()) return false;
+    const auto mods = key.getModifiers();
+    if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
     if (frequency_.isVisible())
     {
         if (key.getKeyCode() == juce::KeyPress::escapeKey) { showFind(false); return true; }
         if (frequency_.hasKeyboardFocus(true) || origin == &frequency_) return false;
     }
     const int code = key.getKeyCode();
-    if (key.getModifiers().isCtrlDown() || key.getModifiers().isAltDown() || key.getModifiers().isCommandDown()) return false;
     if (!key.getModifiers().isShiftDown())
     {
         switch (juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code)))
@@ -1151,6 +1165,15 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
                 announceTransferResult(bypass ? "Bypass on" : "Bypass off", false);
                 return true;
             }
+            case 'R':
+                if (frequency_.isVisible()) return false;
+                if (pageSelector_.selectedPage() == 0)
+                {
+                    pageSelector_.selectPageProgrammatically(1);
+                    resized();
+                }
+                continuousControls_[tonetrace::product::kCorrectionResolutionIndex]->grabKeyboardFocus();
+                return true;
             case 'F': showFind(true); return true;
             case 'P': jumpExtreme(true); return true;
             case 'C': jumpExtreme(false); return true;
@@ -1371,8 +1394,10 @@ void ToneTraceEditor::syncSolo()
         : juce::String("Capture a Reference. Learn a Target. Refine the correction.");
     subtitle_.setText(r.active() ? label + "  |  Affects renders" : label, juce::dontSendNotification);
     subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
-    solo_.setDescription(r.active() ? label + ". Switch off for the full mix."
-                                   : "Listen to the focused band or the selected band page.");
+    solo_.setDescription(r.active() ? label + ". Switch off for the full mix. Shortcut S."
+                                   : "Listen to the focused band or the selected band page. Shortcut S.");
+    solo_.setHelpText(solo_.getDescription());
+    solo_.setTooltip(solo_.getDescription());
 }
 
 void ToneTraceEditor::handlePageChanged(int pageIndex, bool userInitiated)

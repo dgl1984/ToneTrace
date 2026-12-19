@@ -108,8 +108,12 @@ private:
     ToneTracePageSelector pageSelector_;
     ToneTraceCheckbox solo_ { "Solo selected band" };
     ToneTraceCheckbox lock_ { "Lock solo" };
-    juce::TextButton boost_ { "Positive boost" }, cut_ { "Negative cut" }, help_ { "Keys (H)" };
-    juce::TextButton find_ { "Find Hz (F)" }, go_ { "Go" }, cancelFind_ { "Cancel" };
+    ToneTraceCommandButton boost_ { "Positive boost", "Focus the band with the greatest boost. Shortcut P." };
+    ToneTraceCommandButton cut_ { "Negative cut", "Focus the band with the greatest cut. Shortcut C." };
+    ToneTraceCommandButton help_ { "Keys (H)", "Open keyboard help. Press Escape to return to the editor." };
+    ToneTraceCommandButton find_ { "Find Hz (F)", "Enter a frequency to locate the nearest EQ band." };
+    ToneTraceCommandButton go_ { "Go", "Focus the band nearest the entered frequency." };
+    ToneTraceCommandButton cancelFind_ { "Cancel", "Close frequency search without selecting a band." };
     juce::TextEditor frequency_;
     juce::Component::SafePointer<juce::Component> beforeFind_;
     void showFind(bool open);

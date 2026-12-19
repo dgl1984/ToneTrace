@@ -17,6 +17,8 @@ if(NOT DEFINED PROJECT_VERSION)
   message(FATAL_ERROR "PROJECT_VERSION must name the Tone Trace version")
 endif()
 
+file(TO_CMAKE_PATH "${STAGE_DIR}" STAGE_DIR)
+
 function(require_file relative_path)
   if(NOT EXISTS "${STAGE_DIR}/${relative_path}")
     message(FATAL_ERROR "Release package is missing ${relative_path}")
@@ -64,6 +66,18 @@ file(GLOB_RECURSE DEV_FILES LIST_DIRECTORIES false
   "${STAGE_DIR}/*.exe" "${STAGE_DIR}/*.dll" "${STAGE_DIR}/*.lib"
   "${STAGE_DIR}/*.pdb" "${STAGE_DIR}/*.obj" "${STAGE_DIR}/*.ilk"
   "${STAGE_DIR}/*.exp")
+# Only the signed NV Access x64 controller shipped with the tested build is allowed.
+foreach(folder IN ITEMS plugins/clap "plugins/vst3/Tone Trace EQ.vst3/Contents/x86_64-win")
+  set(controller "${folder}/nvdaControllerClient.dll")
+  require_file("${controller}")
+  file(SHA256 "${STAGE_DIR}/${controller}" controller_hash)
+  if(NOT controller_hash STREQUAL "41160c1a1b2cf753d9fa51075eef9da0ca48415d59b1d0015affe5fcea42285c")
+    message(FATAL_ERROR "Unexpected NVDA controller in ${folder}")
+  endif()
+  list(REMOVE_ITEM DEV_FILES "${STAGE_DIR}/${controller}")
+endforeach()
+require_file("licenses/nvda/license.txt")
+require_file("licenses/nvda/readme.md")
 if(DEV_FILES)
   list(JOIN DEV_FILES ", " DEV_FILE_LIST)
   message(FATAL_ERROR
