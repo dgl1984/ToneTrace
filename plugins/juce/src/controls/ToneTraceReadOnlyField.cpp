@@ -19,12 +19,49 @@ ToneTraceReadOnlyField::ToneTraceReadOnlyField(const juce::String& name,
     setScrollbarsShown(multiLine);
 }
 
+bool ToneTraceReadOnlyField::keyPressed(const juce::KeyPress& key)
+{
+    // JUCE suppresses navigation in read-only mode. Move the real text
+    // selection so UI Automation and VoiceOver see caret and range changes.
+    const auto mods = key.getModifiers();
+    const bool select = mods.isShiftDown();
+    const bool command = mods.isCommandDown();
+   #if JUCE_MAC
+    if (mods.isCtrlDown()) return false;
+    const bool word = mods.isAltDown();
+   #else
+    if (mods.isAltDown()) return false;
+    const bool word = command;
+   #endif
+    const int code = key.getKeyCode();
+    if (command && code == 'A') return selectAll();
+    if (command && code == 'C') return copyToClipboard();
+   #if JUCE_MAC
+    if (command && code == juce::KeyPress::leftKey) return moveCaretToStartOfLine(select);
+    if (command && code == juce::KeyPress::rightKey) return moveCaretToEndOfLine(select);
+   #endif
+    if (code == juce::KeyPress::leftKey) return moveCaretLeft(word, select);
+    if (code == juce::KeyPress::rightKey) return moveCaretRight(word, select);
+    if (code == juce::KeyPress::upKey) return command ? moveCaretToTop(select) : moveCaretUp(select);
+    if (code == juce::KeyPress::downKey) return command ? moveCaretToEnd(select) : moveCaretDown(select);
+    if (code == juce::KeyPress::homeKey) return command ? moveCaretToTop(select) : moveCaretToStartOfLine(select);
+    if (code == juce::KeyPress::endKey) return command ? moveCaretToEnd(select) : moveCaretToEndOfLine(select);
+    if (code == juce::KeyPress::pageUpKey) return pageUp(select);
+    if (code == juce::KeyPress::pageDownKey) return pageDown(select);
+    return false;
+}
+
 void ToneTraceReadOnlyField::setContent(
     const juce::String& text,
     bool announce,
     juce::AccessibilityHandler::AnnouncementPriority priority)
 {
-    if (getText() != text) setText(text, false);
+    if (getText() != text)
+    {
+        const int position = hasKeyboardFocus(false) ? getCaretPosition() : 0;
+        setText(text, false);
+        setCaretPosition(std::min(position, text.length()));
+    }
     if (announce && text.isNotEmpty() && text != lastAnnouncement_)
     {
         lastAnnouncement_ = text;

@@ -67,7 +67,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return tailSeconds_.load(std::memory_order_acquire); }
+    double getTailLengthSeconds() const override { return tailSeconds_.load(std::memory_order_acquire) + soloRange_.load().tailSeconds(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -157,11 +157,8 @@ public:
     [[nodiscard]] ToneTraceBandDisplayState bandDisplayState() const;
     void setBandValueDb(std::size_t index, double finalDb);
     void neutralizeBand(std::size_t index);
-    void monitorSolo(tonetrace::monitor::Range r) noexcept
-    {
-        if (r.active() && !soloRange_.load().active()) cancelActiveTones();
-        soloRange_.store(r);
-    }
+    tonetrace::monitor::Selection soloSelection() const;
+    void setSoloSelection(tonetrace::monitor::Selection);
     void requestNavigationTone(double frequencyHz) noexcept;
     void requestNavigationSweep(double fromHz, double toHz, int bandCount, double durationMs) noexcept;
 
@@ -263,6 +260,8 @@ private:
     juce::AudioParameterFloat* captureTimeParameter_ = nullptr; // host mirror only
     std::vector<StateParameterRecord> stateParameters_;
 
+    tonetrace::monitor::Selection soloSelection_; // manualStateMutex_, never read on the audio thread
+    std::atomic<bool> resetSoloFilter_ { false };
     std::atomic<tonetrace::monitor::Range> soloRange_ {};
     tonetrace::monitor::Monitor soloMonitor_;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> gainSmoother_;

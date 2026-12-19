@@ -22,6 +22,7 @@ class ToneTraceEditor final : public juce::AudioProcessorEditor,
                               private juce::AudioProcessorParameter::Listener,
                               private juce::AsyncUpdater,
                               private juce::ChangeListener,
+                              private juce::Timer,
                               private juce::KeyListener
 {
 public:
@@ -41,11 +42,11 @@ public:
     }
     bool snapshotBandSolo()
     {
-        const auto page = soloRange_;
+        const auto page = displayedSolo_.range;
         if (!page.active() || bandControls_.size() < 4) return false;
         bandControls_[3]->onFocus(3);
-        return soloRange_.active() && soloRange_.low > page.low && soloRange_.high < page.high
-            && soloCount_ == 1 && soloFirst_ == 3;
+        return displayedSolo_.range.active() && displayedSolo_.range.low > page.low && displayedSolo_.range.high < page.high
+            && displayedSolo_.count == 1 && displayedSolo_.first == 3;
     }
     void setSnapshotPage(int pageId);
     void setSnapshotInvalidEntry();
@@ -86,6 +87,9 @@ private:
     void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {}, bool withEdits = false);
     void chooseImport(int kind);
     void showOptionsDialog();
+    void timerCallback() override;
+    juce::String pendingSpeech_;
+    bool speechIsError_ = false;
     void announceTransferResult(const juce::String& text, bool error);
     static void configureDecorativeLabel(juce::Label&, bool strong = false);
 
@@ -102,13 +106,13 @@ private:
     ToneTracePageSelector pageSelector_;
     ToneTraceCheckbox solo_ { "Solo selected band" };
     ToneTraceCheckbox lock_ { "Lock solo" };
-    juce::TextButton boost_ { "Max boost" }, cut_ { "Max cut" }, help_ { "Keys (H)" };
+    juce::TextButton boost_ { "Positive boost" }, cut_ { "Negative cut" }, help_ { "Keys (H)" };
     void jumpExtreme(bool boost);
     void showKeyboardHelp();
     juce::MessageBoxOptions exportPrompt(bool model);
     void updateTransferAvailability();
-    tonetrace::monitor::Range soloRange_{};
-    int soloFirst_ = 0, soloCount_ = 1;
+    tonetrace::monitor::Selection displayedSolo_{};
+    void syncSolo();
     void selectSolo(int first, int count);
     void auditionBand(int index);
     void chooseImpulse(tonetrace::monitor::Range range);

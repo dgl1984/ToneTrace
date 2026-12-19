@@ -8,6 +8,7 @@ public:
     ToneTraceReadOnlyField(const juce::String& name,
                            const juce::String& description,
                            bool multiLine = true);
+    bool keyPressed(const juce::KeyPress&) override;
     void setContent(const juce::String&, bool announce = false,
                     juce::AccessibilityHandler::AnnouncementPriority priority =
                         juce::AccessibilityHandler::AnnouncementPriority::high);

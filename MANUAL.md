@@ -48,12 +48,18 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 | S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the selected band page. |
 | L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
 | B | Toggle bypass. Switch it off again to resume monitoring. |
-| P or C | Jump to the greatest boost or greatest cut among band controls, excluding global gain. This locates a band, not a peak between bands. |
+| P or C | Jump to the greatest positive boost or greatest negative cut among band controls, excluding global gain. This locates a band, not a peak between bands. |
 | I | Export an impulse response directly from the current selection. |
 | E or M | Export or import a correction model. |
 | O or H | Open Options or Keyboard help. |
 | T or F2 | Toggle Trace Curve. |
 | Space, Shift+Space or Enter | Toggle a focused checkbox in the main editor when the host passes the key through. |
+
+### Reading text and hearing feedback
+
+Use the arrow keys in Keyboard help, Workflow Status, Curve Readout and Curve Description. Home and End move to line boundaries. Hold Shift to select text. On Windows, Ctrl+Left or Right moves by word, Ctrl+Home or End jumps to the start or end, Ctrl+A selects all and Ctrl+C copies. On macOS use Option for word movement and Command for selection, copying and document navigation. Use Tab to leave a field.
+
+On Windows this test package includes the official NV Access 64-bit controller library beside each plug-in binary. Keep it there for direct NVDA speech. If it is unavailable, Tone Trace uses Windows accessibility notifications. On macOS it uses native accessibility announcements.
 
 ### Using single keys in REAPER
 
@@ -311,9 +317,9 @@ Play audio and check **Solo selected band** in the header on any page. Tab from 
 
 - Select a band page to hear its frequency range in place of the sweep. Focus a band or move through Trace Curve to hear one band in place of a tone. With playback stopped, there is no audio to audition.
 - The header gives band numbers and frequency limits. An amber strip marks the selection on the full correction graph.
-- Switching to Capture and transfer or Correction controls keeps the selection. Uncheck the box to hear the full mix. Closing the editor clears solo.
+- Switching to Capture and transfer or Correction controls keeps the selection. Uncheck the box to hear the full mix. Closing the editor leaves solo audible. The project remembers the exact frequency limits and lock for each instance, even when restored with the editor closed. Bypass temporarily lets the full signal through. Reset Tone Trace clears solo.
 
-Solo filters live output, including downstream recording. Captures, models and host-reported offline renders are unaffected. When exporting an impulse response, choose **Soloed IR** to include the bandpass filter, **Full IR** for the complete correction without solo, or **Cancel**. You still need a learned match or a manual curve.
+**Solo affects playback, downstream recording and offline renders.** This lets you render a bandpass effect. For a full mix, turn solo off on every instance before rendering. The amber header warns you when solo is active. Reference, Target and model files do not store this filter. When exporting an impulse response, choose **Soloed IR** to include the bandpass filter, **Full IR** for the complete correction without solo, or **Cancel**. You still need a learned match or a manual curve.
 
 ### Page sweeps
 

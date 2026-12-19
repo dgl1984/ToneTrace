@@ -15,6 +15,25 @@
 
 namespace
 {
+bool openEditorDialog(juce::DialogWindow::LaunchOptions& options)
+{
+    juce::Component::SafePointer<juce::Component> previous(juce::Component::getCurrentlyFocusedComponent());
+    auto* window = options.launchAsync();
+    if (!window) return false;
+    juce::ModalComponentManager::getInstance()->attachCallback(window, juce::ModalCallbackFunction::create([previous](int)
+    {
+        // Wait until the native dialog has actually relinquished focus.
+        juce::MessageManager::callAsync([previous]
+        {
+            if (previous && previous->isShowing() && previous->isEnabled()
+                && !previous->isCurrentlyBlockedByAnotherModalComponent()
+                && juce::Process::isForegroundProcess())
+                previous->grabKeyboardFocus();
+        });
+    }));
+    return true;
+}
+
 class KeyboardHelp final : public juce::Component
 {
 public:
@@ -24,8 +43,9 @@ public:
         setTitle("Tone Trace keyboard help");
         keys.setContent("SOLO AND PLAYBACK\n"
             "S    Toggle solo      L    Lock or unlock the current range\n"
+            "Solo stays on when closed and affects offline renders.\n"
             "B    Toggle bypass      T or F2    Toggle Trace Curve\n"
-            "P    Go to greatest boost      C    Go to greatest cut\n\n"
+            "P    Greatest positive boost      C    Greatest negative cut\n\n"
             "FILES AND SETTINGS\n"
             "I    Export impulse response      E    Export model\n"
             "M    Import model      O    Options      H    Keyboard help\n\n"
@@ -334,14 +354,16 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     lock_.setEnabled(false);
     lock_.onClick = [this]
     {
-        const bool held = lock_.getToggleState();
-        subtitle_.setText((held ? "Locked" : "Solo") + subtitle_.getText().fromFirstOccurrenceOf("  |", true, false),
-                          juce::dontSendNotification);
-        announceTransferResult(held ? "Solo locked. Navigation will keep this range." : "Solo unlocked. Focus a band or select a page.", false);
+        auto selection = processor_.soloSelection();
+        selection.locked = lock_.getToggleState();
+        processor_.setSoloSelection(selection);
+        syncSolo();
+        announceTransferResult(selection.locked ? "Solo locked. " + subtitle_.getText()
+                                                : "Solo unlocked. Focus a band or select a page.", false);
     };
     addAndMakeVisible(lock_);
-    boost_.setTitle("Go to greatest boost (P)");
-    cut_.setTitle("Go to greatest cut (C)");
+    boost_.setTitle("Go to greatest positive boost (P)");
+    cut_.setTitle("Go to greatest negative cut (C)");
     help_.setTitle("Keyboard help (H)");
     boost_.onClick = [this] { jumpExtreme(true); };
     cut_.onClick = [this] { jumpExtreme(false); };
@@ -570,12 +592,13 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     setResizeLimits(minimumWidth, minimumHeight, maximumWidth, maximumHeight);
     setResizable(true, true);
     for (auto* child : getChildren()) child->addKeyListener(this);
+    syncSolo();
     processor_.addChangeListener(this);
 }
 
 ToneTraceEditor::~ToneTraceEditor()
 {
-    processor_.monitorSolo({});
+    stopTimer();
     processor_.removeChangeListener(this);
     cancelPendingUpdate();
     for (std::size_t index = 0; index < continuousControls_.size(); ++index)
@@ -611,8 +634,7 @@ void ToneTraceEditor::handleAsyncUpdate()
     matchModeControl_->setFromHostIndex(processor_.matchModeIndex());
     const bool pagesChanged = rebuildViewPages(true);
     if (pagesChanged) resized();
-    if (solo_.getToggleState() && (pagesChanged || graphRevision_ != processor_.reportRevision()))
-        selectSolo(soloFirst_, soloCount_);
+    syncSolo();
     if (pageSelector_.selectedPage() >= 2) updateBandControls();
     updateGraph();
     updateVisualValueLabels();
@@ -897,11 +919,16 @@ void ToneTraceEditor::toggleTrace()
     {
         traceIndex_ = processor_.bandCount() / 2;
         const double hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
-        updateCurveReadout(hz, true, true);
+        updateCurveReadout(hz, true, false);
+        announceTransferResult("Trace Curve on. " + curveReadout_.getText(), false);
         graphSurface_.setTraceFrequency(hz);
         auditionBand(traceIndex_);
     }
-    else graphSurface_.setTraceFrequency(0.0);
+    else
+    {
+        graphSurface_.setTraceFrequency(0.0);
+        announceTransferResult("Trace Curve off", false);
+    }
 }
 
 void ToneTraceEditor::updateCurveReadout(double frequencyHz, bool bandReadout, bool announce)
@@ -948,7 +975,6 @@ void ToneTraceEditor::showKeyboardHelp()
 {
     auto content = std::make_unique<KeyboardHelp>();
     auto* field = &content->keys;
-    juce::Component::SafePointer<juce::Component> previous(juce::Component::getCurrentlyFocusedComponent());
     juce::DialogWindow::LaunchOptions dialog;
     dialog.dialogTitle = "Tone Trace keyboard help";
     dialog.dialogBackgroundColour = tonetrace::ui::colour::background;
@@ -956,13 +982,10 @@ void ToneTraceEditor::showKeyboardHelp()
     dialog.componentToCentreAround = this;
     dialog.resizable = false;
     dialog.escapeKeyTriggersCloseButton = true;
-    if (auto* window = dialog.launchAsync())
+    if (openEditorDialog(dialog))
     {
-        juce::ModalComponentManager::getInstance()->attachCallback(window, juce::ModalCallbackFunction::create([previous](int)
-        {
-            if (previous && previous->isShowing()) previous->grabKeyboardFocus();
-        }));
         field->grabKeyboardFocus();
+        announceTransferResult("Keyboard help. Use the arrow keys to read. Escape to close.", false);
     }
 }
 
@@ -979,7 +1002,7 @@ void ToneTraceEditor::jumpExtreme(bool boost)
     }
     const auto index = static_cast<std::size_t>(best - values.begin());
     moveBandFocus(index, 0);
-    announceTransferResult(juce::String(boost ? "Greatest boost" : "Greatest cut") + ", band "
+    announceTransferResult(juce::String(boost ? "Greatest positive boost" : "Greatest negative cut") + ", band "
         + juce::String(static_cast<int>(index + 1)) + ", " + juce::String(processor_.bandFrequencyHz(index), 1)
         + " Hz, " + juce::String(*best, 2) + " dB" + (lock_.getToggleState() ? ". Solo locked." : ""), false);
 }
@@ -1012,10 +1035,10 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         {
             case 'S':
                 solo_.setToggleState(!solo_.getToggleState(), juce::sendNotificationSync);
-                announceTransferResult(soloRange_.active() ? subtitle_.getText() : "Solo off", false);
+                announceTransferResult(displayedSolo_.range.active() ? subtitle_.getText() : "Solo off", false);
                 return true;
             case 'L':
-                if (soloRange_.active()) lock_.setToggleState(!lock_.getToggleState(), juce::sendNotificationSync);
+                if (displayedSolo_.range.active()) lock_.setToggleState(!lock_.getToggleState(), juce::sendNotificationSync);
                 else announceTransferResult("Turn solo on before locking.", true);
                 return true;
             case 'B':
@@ -1036,7 +1059,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         }
     }
     if (code == 'T' || code == 't' || code == juce::KeyPress::F2Key) { toggleTrace(); return true; }
-    if (!traceButton_.getToggleState() || origin == &curveDescription_
+    if (!traceButton_.getToggleState() || dynamic_cast<juce::TextEditor*>(origin) != nullptr
         || dynamic_cast<juce::ComboBox*>(origin) != nullptr
         || dynamic_cast<juce::Slider*>(origin) != nullptr) return false;
     const auto index = static_cast<std::size_t>(juce::jlimit(0, processor_.bandCount() - 1, traceIndex_));
@@ -1214,20 +1237,34 @@ void ToneTraceEditor::selectSolo(int first, int count)
     if (lock_.getToggleState()) return;
     const auto total = processor_.bandCount();
     if (total <= 0) return;
-    soloFirst_ = std::clamp(first, 0, total - 1);
-    soloCount_ = std::clamp(count, 1, total - soloFirst_);
-    const auto [low, high] = processor_.bandFrequencyRangeHz();
-    const auto [a, b] = tonetrace::ui::toneTraceBandPageSweepEdges(total, soloFirst_, soloCount_, low, high);
-    using Range = tonetrace::monitor::Range;
-    const auto r = solo_.getToggleState() ? Range{ float(a), float(b) } : Range{};
-    if (r == soloRange_) return;
-    soloRange_ = r;
-    processor_.monitorSolo(r);
+    tonetrace::monitor::Selection selection;
+    if (solo_.getToggleState())
+    {
+        selection.first = std::clamp(first, 0, total - 1);
+        selection.count = std::clamp(count, 1, total - selection.first);
+        const auto [low, high] = processor_.bandFrequencyRangeHz();
+        const auto [a, b] = tonetrace::ui::toneTraceBandPageSweepEdges(total, selection.first, selection.count, low, high);
+        selection.range = { float(a), float(b) };
+    }
+    processor_.setSoloSelection(selection);
+    syncSolo();
+}
+
+void ToneTraceEditor::syncSolo()
+{
+    const auto selection = processor_.soloSelection();
+    if (selection == displayedSolo_) return;
+    displayedSolo_ = selection;
+    const auto r = selection.range;
+    solo_.setToggleState(r.active(), juce::dontSendNotification);
+    lock_.setEnabled(r.active());
+    lock_.setToggleState(selection.locked, juce::dontSendNotification);
     graphSurface_.setSolo(r.low, r.high);
     const auto label = r.active()
-        ? juce::String(soloCount_ == 1 ? "Solo  |  Band " : "Solo  |  Bands ") + juce::String(soloFirst_ + 1)
-            + (soloCount_ == 1 ? juce::String{} : " to " + juce::String(soloFirst_ + soloCount_))
-            + "  |  " + juce::String(a, 1) + " to " + juce::String(b, 1) + " Hz"
+        ? juce::String(selection.locked ? "Locked" : "Solo")
+            + (selection.count == 1 ? " band " : " bands ") + juce::String(selection.first + 1)
+            + (selection.count == 1 ? juce::String{} : " to " + juce::String(selection.first + selection.count))
+            + "  |  " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz  |  Affects renders"
         : juce::String("Capture a Reference. Learn a Target. Refine the correction.");
     subtitle_.setText(label, juce::dontSendNotification);
     subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
@@ -1344,8 +1381,18 @@ void ToneTraceEditor::announceTransferResult(const juce::String& text, bool erro
     // in an announcement made successful menu actions appear to do nothing
     // when a host had no active screen reader.
     curveReadout_.setText(text, juce::dontSendNotification);
-    tonetrace::platform::announce(*this, text,
-        error ? juce::AccessibilityHandler::AnnouncementPriority::high
+    // Let focus/name events settle before speaking the result. Rapid commands
+    // replace stale messages and the timer is owned by this editor.
+    pendingSpeech_ = text;
+    speechIsError_ = error;
+    startTimer(130);
+}
+
+void ToneTraceEditor::timerCallback()
+{
+    stopTimer();
+    tonetrace::platform::announce(*this, pendingSpeech_,
+        speechIsError_ ? juce::AccessibilityHandler::AnnouncementPriority::high
               : juce::AccessibilityHandler::AnnouncementPriority::medium);
 }
 
@@ -1402,8 +1449,11 @@ void ToneTraceEditor::showOptionsDialog()
     options.useNativeTitleBar = true;
     options.resizable = false;
     options.useBottomRightCornerResizer = false;
-    if (options.launchAsync() != nullptr)
+    if (openEditorDialog(options))
+    {
         optionsContent->focusInitialControl();
+        announceTransferResult("Tone Trace options. Full Correction Range " + juce::String(initial.fullCorrectionRange ? "on" : "off"), false);
+    }
 }
 
 void ToneTraceEditor::updateTransferAvailability()
@@ -1499,21 +1549,25 @@ void ToneTraceEditor::chooseExport(int kind)
     if (kind == 3 && processor_.correctionHasEdits())
     {
         const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
+        announceTransferResult("Export correction model. Include edits, learned only, or cancel.", false);
         juce::AlertWindow::showAsync(exportPrompt(true), [safe](int result)
             {
                 if (safe != nullptr && (result == 1 || result == 2))
                     safe->chooseExportAfterConfirmation(3, {}, result == 1);
+                else if (safe != nullptr) safe->announceTransferResult("Model export cancelled.", false);
             });
         return;
     }
     if (kind != 0) { chooseExportAfterConfirmation(kind); return; }
-    if (!soloRange_.active()) { chooseImpulse({}); return; }
+    if (!displayedSolo_.range.active()) { chooseImpulse({}); return; }
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
-    const auto range = soloRange_;
+    const auto range = displayedSolo_.range;
+    announceTransferResult("Soloed impulse response includes a bandpass filter. " + subtitle_.getText() + ". Soloed IR, Full IR, or Cancel.", false);
     juce::AlertWindow::showAsync(exportPrompt(false), [safe, range](int result)
         {
             if (safe != nullptr && (result == 1 || result == 2))
                 safe->chooseImpulse(result == 1 ? range : tonetrace::monitor::Range{});
+            else if (safe != nullptr) safe->announceTransferResult("Impulse response export cancelled.", false);
         });
 }
 
@@ -1539,6 +1593,7 @@ void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
             juce::ModalCallbackFunction::create([safe, range](int result)
             {
                 if (safe != nullptr && result == 1) safe->chooseExportAfterConfirmation(0, range);
+                else if (safe != nullptr) safe->announceTransferResult("Impulse response export cancelled.", false);
             }));
         return;
     }
@@ -1557,6 +1612,9 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
     juce::String extension = kind == 0 ? "*.wav" : (kind == 3 ? "*.ttm" : "*.tts");
     juce::String defaultName = kind == 0 ? "ToneTrace-IR.wav" : kind == 1 ? "ToneTrace-Reference.tts" : kind == 2 ? "ToneTrace-Target.tts" : "ToneTrace-Model.ttm";
     if (range.active()) defaultName = "ToneTrace-Solo-IR.wav";
+    announceTransferResult(kind == 0 ? "Export impulse response. Choose a destination."
+                                    : kind == 3 ? "Export correction model. Choose a destination."
+                                                : "Export spectrum. Choose a destination.", false);
     fileChooser_ = std::make_unique<juce::FileChooser>("Export from Tone Trace", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName), extension);
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
@@ -1564,7 +1622,7 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
         {
             if (safe == nullptr) return;
             auto file = chooser.getResult();
-            if (file == juce::File{}) { safe->fileChooser_.reset(); return; }
+            if (file == juce::File{}) { safe->fileChooser_.reset(); safe->announceTransferResult("File selection cancelled.", false); return; }
             if (file.getFileExtension().isEmpty())
                 file = file.withFileExtension(kind == 0 ? ".wav" : (kind == 3 ? ".ttm" : ".tts"));
             try
@@ -1580,7 +1638,7 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
                             tonetrace::monitor::Filter filter;
                             filter.tune(range, audio->sampleRate);
                             // Allow narrow low-frequency selections to decay.
-                            channel.resize(channel.size() + static_cast<size_t>(std::ceil(audio->sampleRate * std::clamp(5.0 / (range.high - range.low), 0.05, 8.0))));
+                            channel.resize(channel.size() + static_cast<size_t>(std::ceil(audio->sampleRate * range.tailSeconds())));
                             for (auto& sample : channel) sample = filter.run(sample, 0);
                         }
                     }
@@ -1626,6 +1684,7 @@ void ToneTraceEditor::chooseImport(int kind)
     }
 
     const juce::String extension = kind == 2 ? "*.ttm" : "*.tts";
+    announceTransferResult(kind == 2 ? "Import correction model. Choose a file." : "Import spectrum. Choose a file.", false);
     fileChooser_ = std::make_unique<juce::FileChooser>("Import into Tone Trace", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory), extension);
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
@@ -1633,7 +1692,7 @@ void ToneTraceEditor::chooseImport(int kind)
         {
             if (safe == nullptr) return;
             const auto file = chooser.getResult();
-            if (file == juce::File{}) { safe->fileChooser_.reset(); return; }
+            if (file == juce::File{}) { safe->fileChooser_.reset(); safe->announceTransferResult("File selection cancelled.", false); return; }
             try
             {
                 ToneTraceTransferResult result;
@@ -1679,11 +1738,11 @@ std::unique_ptr<juce::Component> ToneTraceEditor::snapshotDialog(int kind)
 
 bool ToneTraceEditor::snapshotLock()
 {
-    const auto held = soloRange_;
+    const auto held = displayedSolo_.range;
     if (!keyPressed(juce::KeyPress('L'))) return false;
     auditionBand(1);
     requestBandPageSweep(3);
-    return lock_.getToggleState() && held.active() && held == soloRange_;
+    return lock_.getToggleState() && held.active() && held == displayedSolo_.range;
 }
 
 void ToneTraceEditor::setSnapshotPage(int pageId)
@@ -1756,7 +1815,7 @@ void ToneTraceEditor::resized()
     auto tools = area.removeFromTop(24);
     for (auto* button : { &help_, &cut_, &boost_ })
     {
-        button->setBounds(tools.removeFromRight(90));
+        button->setBounds(tools.removeFromRight(button == &help_ ? 76 : 105));
         tools.removeFromRight(5);
     }
     subtitle_.setBounds(tools);

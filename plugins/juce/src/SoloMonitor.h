@@ -10,9 +10,21 @@ struct Range
 {
     float low = 0, high = 0;
     bool active() const noexcept { return high > low && low > 0; }
+    double tailSeconds() const noexcept
+    {
+        return active() ? std::clamp(5.0 / (high - low), 0.05, 8.0) : 0.0;
+    }
     bool operator==(const Range&) const = default;
 };
 static_assert(std::atomic<Range>::is_always_lock_free);
+
+struct Selection
+{
+    Range range{};
+    int first = 0, count = 1;
+    bool locked = false;
+    bool operator==(const Selection&) const = default;
+};
 
 // Two unity-peak bandpass stages. Prewarp both edges so narrow treble
 // selections stay in the requested band even near Nyquist.
@@ -59,8 +71,15 @@ struct Monitor
 {
     Filter current{}, next{};
     int remaining{}, length{};
+    bool started = false;
     void process(float** data, size_t channels, int count, Range requested, int rate) noexcept
     {
+        // A fresh render must never start with unfiltered audio.
+        if (!started)
+        {
+            current.tune(requested, rate);
+            started = true;
+        }
         // Finish the previous fade before accepting the newest selection.
         if (!remaining && current.range != requested)
         {

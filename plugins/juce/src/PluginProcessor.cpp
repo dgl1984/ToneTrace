@@ -385,6 +385,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void ToneTraceProcessor::setNonRealtime(bool offline) noexcept
 {
     juce::AudioProcessor::setNonRealtime(offline);
+    if (offlineRendering_.load() != offline) resetSoloFilter_.store(true);
     offlineRendering_.store(offline, std::memory_order_release);
     if (offline)
     {
@@ -433,7 +434,11 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     if (numSamples <= 0) return;
 
     if (pendingCoreAudioReset_.exchange(false, std::memory_order_acq_rel))
+    {
         correctionController_.resetAudio();
+        soloMonitor_ = {};
+    }
+    if (resetSoloFilter_.exchange(false)) soloMonitor_ = {};
     if (pendingGeneratedToneStop_.exchange(false, std::memory_order_acq_rel))
     {
         generatedTone_.stop();
@@ -497,10 +502,7 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                 outputs[channel][sample] *= gain;
         }
 
-        if (!offlineRendering_.load())
-            soloMonitor_.process(outputs, channels, count, soloRange_.load(), captureSampleRate_.load());
-        else
-            soloMonitor_ = {};
+        soloMonitor_.process(outputs, channels, count, soloRange_.load(), captureSampleRate_.load());
 
         renderGeneratedTone(outputs, channels, static_cast<std::size_t>(count));
 
@@ -1823,6 +1825,7 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
 
 void ToneTraceProcessor::performConfirmedReset()
 {
+    setSoloSelection({});
     invalidateAnalysisWork();
     deferredWorkflowCommand_.store(0, std::memory_order_release);
     pendingReferenceStartAfterCapacity_.store(false, std::memory_order_release);
@@ -2301,6 +2304,25 @@ juce::AudioProcessorEditor* ToneTraceProcessor::createEditor()
     return new ToneTraceEditor(*this);
 }
 
+tonetrace::monitor::Selection ToneTraceProcessor::soloSelection() const
+{
+    const std::lock_guard<std::mutex> lock(manualStateMutex_);
+    return soloSelection_;
+}
+
+void ToneTraceProcessor::setSoloSelection(tonetrace::monitor::Selection selection)
+{
+    {
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        if (soloSelection_ == selection) return;
+        soloSelection_ = selection;
+        soloRange_.store(selection.range);
+    }
+    if (selection.range.active()) cancelActiveTones();
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+    sendChangeMessage();
+}
+
 void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     juce::ValueTree state("ToneTraceJuce11State");
@@ -2310,6 +2332,15 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
     const auto [manualLow, manualHigh] = bandFrequencyRangeHz();
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        if (soloSelection_.range.active())
+        {
+            std::ostringstream solo;
+            solo.imbue(std::locale::classic());
+            solo.precision(std::numeric_limits<float>::max_digits10);
+            solo << soloSelection_.range.low << ' ' << soloSelection_.range.high << ' '
+                 << soloSelection_.first << ' ' << soloSelection_.count << ' ' << soloSelection_.locked;
+            state.setProperty("soloSelection", juce::String(solo.str()), nullptr);
+        }
         state.setProperty("manualGains", serializeManualGains(tonetrace::resampleManualGains(
             manualGains_, static_cast<std::size_t>(bandCount()), manualLow, manualHigh)), nullptr);
     }
@@ -2436,6 +2467,19 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         const auto normalised = static_cast<double>(state.getProperty(record.key));
         if (!std::isfinite(normalised) || normalised < 0.0 || normalised > 1.0) return false;
         restored.push_back(static_cast<float>(normalised));
+    }
+    tonetrace::monitor::Selection restoredSolo;
+    if (state.hasProperty("soloSelection"))
+    {
+        std::istringstream input(state.getProperty("soloSelection").toString().toStdString());
+        input.imbue(std::locale::classic());
+        auto& r = restoredSolo.range;
+        if (!(input >> r.low >> r.high >> restoredSolo.first >> restoredSolo.count >> restoredSolo.locked)
+            || !r.active() || r.low < 20 || r.high > 20000 || restoredSolo.first < 0
+            || restoredSolo.first >= kMaximumPersistedBands || restoredSolo.count < 1
+            || restoredSolo.count > kMaximumPersistedBands - restoredSolo.first) return false;
+        input >> std::ws;
+        if (!input.eof()) return false;
     }
     std::vector<double> restoredManualGains;
     if (schema == kStateSchemaVersion)
@@ -2588,6 +2632,9 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
             manualGains_ = tonetrace::resampleManualGains(
                 restoredManualGains, static_cast<std::size_t>(bandCount()), 20.0, 20000.0);
         }
+        soloSelection_ = restoredSolo;
+        soloRange_.store(restoredSolo.range);
+        resetSoloFilter_.store(true);
         // Project-state restore owns a frozen processing snapshot, not a live
         // transfer session. Released 1.0.5 deliberately clears imported
         // Reference/Target eligibility here; the saved spectra remain available
@@ -2621,6 +2668,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     synchronizeObservedControlState();
     bumpReportRevision();
+    sendChangeMessage();
     return true;
 }
 

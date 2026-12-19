@@ -924,6 +924,27 @@ void testConcurrentHostParameterChanges()
     ToneTraceEditor editor(processor);
     editor.addToDesktop(0);
     editor.setVisible(true);
+    auto* const loop = juce::MessageManager::getInstance();
+    juce::Component* origin = nullptr;
+    for (auto* child : editor.getChildren())
+        if (child->getTitle() == "Solo selected band") origin = child;
+    require(origin != nullptr, "focus fixture missing");
+    for (int shortcut : { 'H', 'O' })
+    {
+        origin->grabKeyboardFocus();
+        loop->runDispatchLoopUntil(50);
+        const bool focused = origin->hasKeyboardFocus(true);
+        require(editor.keyPressed(juce::KeyPress(shortcut)), "dialog shortcut not handled");
+        loop->runDispatchLoopUntil(80);
+        auto* dialog = juce::Component::getCurrentlyModalComponent();
+        require(dialog && dynamic_cast<juce::DialogWindow*>(dialog), "missing keyboard dialog");
+        dialog->exitModalState(0);
+        loop->runDispatchLoopUntil(100);
+        require(!juce::Component::getCurrentlyModalComponent(), "dialog did not close");
+        if (focused && juce::Process::isForegroundProcess())
+            require(origin->hasKeyboardFocus(true), "dialog lost original focus");
+        else std::cout << "No foreground focus for " << char(shortcut) << "; tested open/close only\\n";
+    }
     std::atomic<bool> finished { false };
     std::jthread automation([&]
     {
@@ -1065,9 +1086,76 @@ void testModelExportWithEdits()
     for (auto* processor : { &source, &target, &plain }) processor->releaseResources();
 }
 
+void testSoloLifetimeAndReading()
+{
+    using namespace tonetrace::product;
+    ToneTraceReadOnlyField text("Test", "Read only", true);
+    text.setSize(400, 150);
+    text.setContent("First word\nSecond line", false);
+    require(text.keyPressed(juce::KeyPress(juce::KeyPress::rightKey)) && text.getCaretPosition() == 1,
+            "read-only arrow failed");
+    text.keyPressed(juce::KeyPress(juce::KeyPress::downKey));
+    require(text.getCaretPosition() >= 11, "read-only line down failed");
+    text.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+    text.keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    require(text.getCaretPosition() == 0, "read-only line up/home failed");
+    text.keyPressed(juce::KeyPress(juce::KeyPress::rightKey, juce::ModifierKeys::shiftModifier, 0));
+    require(text.getHighlightedText() == "F", "read-only selection failed");
+    require(!text.keyPressed(juce::KeyPress('X')) && text.isReadOnly(), "read-only text editable");
+
+    ToneTraceProcessor a;
+    a.prepareToPlay(48000, 256);
+    a.setToggleFromUi(kToneNotificationsIndex, false);
+    juce::MemoryBlock clear, saved;
+    a.getStateInformation(clear);
+    tonetrace::monitor::Selection original;
+    {
+        ToneTraceEditor editor(a);
+        editor.setSnapshotPage(3);
+        editor.snapshotSolo(true);
+        require(editor.snapshotBandSolo() && editor.snapshotLock(), "could not lock solo");
+        original = a.soloSelection();
+    }
+    require(a.getTailLengthSeconds() >= original.range.tailSeconds(), "host tail omits solo filter decay");
+    require(original.locked && original.range.active() && a.soloSelection() == original, "editor close lost solo");
+    a.getStateInformation(saved);
+    ToneTraceProcessor b;
+    require(!b.soloSelection().range.active(), "solo leaked across instances");
+    require(b.restoreState(saved.getData(), static_cast<int>(saved.getSize())), "solo state rejected");
+    b.prepareToPlay(48000, 256);
+    {
+        ToneTraceEditor editor(b);
+        require(b.soloSelection() == original, "reopen changed solo");
+        bool checked = false;
+        for (auto* child : editor.getChildren())
+            if (auto* button = dynamic_cast<juce::ToggleButton*>(child); button && button->getTitle() == "Lock solo")
+                checked = button->getToggleState();
+        require(checked, "reopened editor lost lock");
+    }
+    for (bool offline : {false, true})
+    {
+        b.setNonRealtime(offline);
+        b.reset();
+        juce::AudioBuffer<float> block(2, 256);
+        block.clear();
+        block.setSample(0, 0, 0.25f);
+        juce::MidiBuffer midi;
+        b.processBlock(block, midi);
+        tonetrace::monitor::Filter expected;
+        expected.tune(original.range, 48000);
+        for (int i = 0; i < 256; ++i)
+            require(near(block.getSample(0, i), expected.run(i ? 0.0 : 0.25, 0), 1e-7), "solo render mismatch");
+    }
+    require(b.restoreState(clear.getData(), static_cast<int>(clear.getSize())) && !b.soloSelection().range.active(),
+            "state without solo failed to clear it");
+    a.releaseResources();
+    b.releaseResources();
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testSoloLifetimeAndReading();
     testModelExportWithEdits();
     testConcurrentHostParameterChanges();
     using namespace tonetrace::product;
