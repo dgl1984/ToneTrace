@@ -366,7 +366,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     soloMonitor_ = {};
     gainSmoother_.reset(sampleRate, kGainSmoothingSeconds);
     const auto currentGain = juce::Decibels::decibelsToGain(
-        continuousParameters_[tonetrace::product::kCorrectionGainIndex]->get());
+        static_cast<float>(continuousValue(tonetrace::product::kCorrectionGainIndex)));
     gainSmoother_.setCurrentAndTargetValue(currentGain);
 
     // Global bypass covers the complete JUCE-owned output path (released
@@ -466,7 +466,7 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     if (scratchSamples <= 0 || dryBuffer_.getNumChannels() < static_cast<int>(channels)) return;
 
     const auto targetGain = juce::Decibels::decibelsToGain(
-        continuousParameters_[tonetrace::product::kCorrectionGainIndex]->get());
+        static_cast<float>(continuousValue(tonetrace::product::kCorrectionGainIndex)));
     gainSmoother_.setTargetValue(targetGain);
 
     const bool bypassed = toggleParameters_[tonetrace::product::kBypassIndex]->get();
@@ -766,7 +766,9 @@ const juce::AudioParameterFloat& ToneTraceProcessor::continuousParameter(std::si
 double ToneTraceProcessor::continuousValue(std::size_t index) const noexcept
 {
     jassert(index < continuousParameters_.size());
-    return static_cast<double>(continuousParameters_[index]->get());
+    const auto value = continuousParameters_[index]->get();
+    // Normalising 0 dB through JUCE can introduce a few millionths of a dB.
+    return index == tonetrace::product::kCorrectionGainIndex && std::abs(value) < 1e-5f ? 0.0 : value;
 }
 
 void ToneTraceProcessor::beginContinuousGesture(std::size_t index)
@@ -1230,12 +1232,13 @@ std::optional<tonetrace::jucebridge::ModelFile> ToneTraceProcessor::exportableMo
 {
     using namespace tonetrace::product;
     const auto snapshot = correctionController_.snapshotCopy();
-    if (snapshot == nullptr) return std::nullopt;
-
-    tonetrace::jucebridge::ModelFile file { snapshot->uncappedModel, std::nullopt };
-    if (!withEdits) return file;
+    if (!snapshot && !tonetrace::hasManualCorrection(graphRenderSettings())) return std::nullopt;
+    tonetrace::jucebridge::ModelFile file {
+        snapshot ? snapshot->uncappedModel : tonetrace::jucebridge::manualBase(bandCount()), std::nullopt };
+    if (snapshot && !withEdits) return file;
 
     tonetrace::jucebridge::CorrectionEdits edits;
+    edits.manualOnly = !snapshot;
     edits.maximumCorrectionDb = continuousValue(kMaximumCorrectionIndex);
     edits.fullCorrectionRange = toggleValue(kFullCorrectionRangeIndex);
     edits.correctionStrength = continuousValue(kCorrectionStrengthIndex);
@@ -1256,7 +1259,7 @@ std::optional<tonetrace::jucebridge::ModelFile> ToneTraceProcessor::exportableMo
 bool ToneTraceProcessor::correctionHasEdits() const
 {
     const auto file = exportableModel(true);
-    return file.has_value()
+    return file.has_value() && !file->edits->manualOnly
         && tonetrace::jucebridge::changesLearnedCorrection(file->model, *file->edits);
 }
 
@@ -1356,6 +1359,23 @@ ToneTraceTransferResult ToneTraceProcessor::importTarget(const tonetrace::Spectr
         : juce::String{} };
 }
 
+void ToneTraceProcessor::applyModelControls(const tonetrace::CorrectionModel& model,
+    const tonetrace::jucebridge::CorrectionEdits* edits)
+{
+    if (!edits || !edits->manualOnly) setMatchModeFromUi(static_cast<int>(model.mode));
+    setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, model.resolution);
+    setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, edits ? edits->rangeLowHz : model.analysisLowHz);
+    setContinuousFromUi(tonetrace::product::kCorrectionRangeHighIndex, edits ? edits->rangeHighHz : model.analysisHighHz);
+    if (edits != nullptr)
+    {
+        setContinuousFromUi(tonetrace::product::kMaximumCorrectionIndex, edits->maximumCorrectionDb);
+        setToggleFromUi(tonetrace::product::kFullCorrectionRangeIndex, edits->fullCorrectionRange);
+        setContinuousFromUi(tonetrace::product::kCorrectionStrengthIndex, edits->correctionStrength);
+        setContinuousFromUi(tonetrace::product::kCorrectionSharpnessIndex, edits->correctionSharpness);
+        setContinuousFromUi(tonetrace::product::kCorrectionGainIndex, edits->correctionGainDb);
+    }
+}
+
 ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::CorrectionModel& model,
     const tonetrace::jucebridge::CorrectionEdits* edits)
 {
@@ -1367,6 +1387,35 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
         return { false, "Correction model has edits for another number of bands." };
     const int rate = correctionController_.sampleRate();
     if (rate <= 0) return { false, "Audio engine is not prepared." };
+    if (edits && edits->manualOnly)
+    {
+        auto settings = currentCorrectionSettings();
+        settings.resolution = model.resolution;
+        settings.rangeLowHz = edits->rangeLowHz;
+        settings.rangeHighHz = edits->rangeHighHz;
+        settings.manualGains = edits->manualGains;
+        settings.correctionStrength = edits->correctionStrength;
+        settings.correctionSharpness = edits->correctionSharpness;
+        settings.maximumCorrectionDb = edits->maximumCorrectionDb;
+        settings.fullCorrectionRange = edits->fullCorrectionRange;
+        invalidateAnalysisWork();
+        const auto result = correctionController_.commitManualCorrection(settings);
+        if (!result.accepted) return { false, juce::String::fromUTF8(result.message.c_str()) };
+        resetWorkflowToReadyForStateLoad();
+        hasProfile_.store(false);
+        tailSeconds_.store(result.committedTailSeconds);
+        applyModelControls(model, edits);
+        {
+            const std::lock_guard<std::mutex> guard(manualStateMutex_);
+            manualGains_ = std::move(settings.manualGains);
+            importedReference_.reset();
+            importedTarget_.reset();
+        }
+        synchronizeObservedControlState();
+        bumpReportRevision();
+        sendChangeMessage();
+        return { true, {} };
+    }
     const auto [rangeLowHz, rangeHighHz] = edits != nullptr
         ? std::pair<double, double> { edits->rangeLowHz, edits->rangeHighHz }
         : currentTransferRangeHz(10.0, 30000.0);
@@ -1428,18 +1477,7 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     // Commit succeeded. Now publish the imported model's control/state view as
     // one transaction. These calls may notify the host but cannot invalidate the
     // already accepted correction.
-    setMatchModeFromUi(static_cast<int>(model.mode));
-    setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, model.resolution);
-    setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, candidate.renderSettings.rangeLowHz);
-    setContinuousFromUi(tonetrace::product::kCorrectionRangeHighIndex, candidate.renderSettings.rangeHighHz);
-    if (edits != nullptr)
-    {
-        setContinuousFromUi(tonetrace::product::kMaximumCorrectionIndex, edits->maximumCorrectionDb);
-        setToggleFromUi(tonetrace::product::kFullCorrectionRangeIndex, edits->fullCorrectionRange);
-        setContinuousFromUi(tonetrace::product::kCorrectionStrengthIndex, edits->correctionStrength);
-        setContinuousFromUi(tonetrace::product::kCorrectionSharpnessIndex, edits->correctionSharpness);
-        setContinuousFromUi(tonetrace::product::kCorrectionGainIndex, edits->correctionGainDb);
-    }
+    applyModelControls(model, edits);
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
         manualGains_ = candidate.renderSettings.manualGains;

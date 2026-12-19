@@ -339,6 +339,8 @@ During offline rendering, Tone Trace suppresses its generated tones so they are 
 
 On **Capture and transfer**, Curve Description is a labeled, read-only text report. **Copy Curve Description** copies it to the clipboard.
 
+With manual EQ alone, Curve Description lists each boost and cut separately. It gives the frequency range and the strongest point within it. A cut reaching 60 dB at 712 Hz is deepest there. Its depth varies across the stated range. Overall gain appears separately. These same details apply to a learned correction with your edits.
+
 Once a Reference is usable, Tone Trace prepares a report of its spectrum and refreshes it periodically as more audio is accepted. You can stop playback and read or copy the report without starting the Target. The Reference report remains available during Target capture.
 
 Correct Target also requests a Target report while the match is being analyzed. Reports are prepared in the background, so a new one may take a moment to appear. A quick analysis can reach the completed comparison before you have time to read the Target report.
@@ -434,6 +436,12 @@ The IR reflects the correction that is active when you export it, including the 
 
 You can also export an IR before learning a match when you have created a curve with the band controls or Correction Gain. Tone Trace asks you to confirm that you want to export a manually created curve. Once a learned match exists, export proceeds normally without this warning. If no match exists and neither the bands nor Correction Gain has changed the flat response, export retains the **No matching curve is available to export yet** error. Strength, Sharpness, and other match-only controls do not make an otherwise flat unmatched instance exportable.
 
+### Save and reopen manual EQ
+
+After moving a band or adjusting Correction Gain without a learned match, press **E** or choose **Export → Correction Model**. Save the `.ttm` file. Tone Trace includes the band settings and gain automatically. There is no learned curve to choose from.
+
+Press **M** to import the file. This replaces the current match and edits. Save any captures you want to keep first. The restored bands remain editable. Manual EQ files use a version 2 manual EQ section and require a build that supports it. For older versions, export a WAV impulse response for use in a convolution processor.
+
 ### A correction model with your edits
 
 When you have changed a learned correction, **Export → Correction Model** asks whether to include your edits:
@@ -456,7 +464,7 @@ A Target import requires a usable Reference. Once both exist, Tone Trace analyze
 
 ### Import Correction Model
 
-Importing a `.ttm` model bypasses live capture and creates a Frozen correction from that model. A model that was exported with edits brings its band edits and settings along, and they replace the current ones. For a model without edits, the current rendering controls determine how much of it is applied, and manual band edits are cleared.
+Importing a learned `.ttm` model bypasses live capture and creates a Frozen correction from that model. A model that was exported with edits brings its band edits and settings along, and they replace the current ones. For a model without edits, the current rendering controls determine how much of it is applied, and manual band edits are cleared.
 
 ### Different sample rates
 

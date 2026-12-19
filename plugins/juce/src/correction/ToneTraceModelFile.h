@@ -13,6 +13,7 @@ namespace tonetrace::jucebridge
 // state keeps beside the model.
 struct CorrectionEdits
 {
+    bool manualOnly = false;
     double maximumCorrectionDb = 18.0;
     bool fullCorrectionRange = false;
     double correctionStrength = 1.0;
@@ -23,6 +24,9 @@ struct CorrectionEdits
     // Manual trim per trace band, as in IrRenderSettings::manualGains.
     std::vector<double> manualGains;
 };
+
+// Manual EQ uses the same flat base and 20 Hz to 20 kHz grid as the IR renderer.
+[[nodiscard]] CorrectionModel manualBase(int resolution);
 
 // The contents of a ".ttm" file. Without edits it is written as version 1, byte
 // for byte as the released engine writes it, so every Tone Trace can open it.

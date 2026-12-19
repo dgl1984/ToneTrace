@@ -2,6 +2,7 @@
 
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "correction/ToneTraceCurveReport.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -1086,6 +1087,49 @@ void testModelExportWithEdits()
     for (auto* processor : { &source, &target, &plain }) processor->releaseResources();
 }
 
+void testManualModelRoundTrip()
+{
+    using namespace tonetrace::jucebridge;
+    ToneTraceProcessor source, target;
+    source.prepareToPlay(48000, 512);
+    target.prepareToPlay(48000, 512);
+    require(target.importModel(flatFrozenModel()).ok, "manual replacement fixture failed");
+    require(!source.exportableModel(false), "empty model export");
+    source.setBandValueDb(13, -57);
+    const auto file = source.exportableModel(false);
+    require(file && file->edits && file->edits->manualOnly && !source.correctionHasEdits(), "manual export offered learned-only");
+    auto edited = *file;
+    auto& gains = edited.edits->manualGains;
+    require(gains.size() == 30 && gains[13] == -57, "manual export lost band");
+    gains[14] = -59; gains[15] = -60; gains[16] = -24; gains[17] = -18; gains[24] = -14;
+    const auto bytes = serializeModelFile(edited);
+    const auto loaded = deserializeModelFile(bytes);
+    require(loaded.edits && loaded.edits->manualOnly, "manual marker missing");
+    require(target.importModel(loaded.model, &*loaded.edits).ok, "manual EQ import failed");
+    require(!target.profileActive() && !target.exportableReference() && !target.exportableTarget(), "manual import retained learned data");
+    const auto again = target.exportableModel(false);
+    require(again && again->edits && again->edits->manualOnly && again->edits->manualGains == gains, "manual re-export changed gains");
+    const auto report = describeEq(loaded.model, target.graphRenderSettings(), 60);
+    std::cout << report;
+    require(report.find("Cut from 349 Hz to 1456 Hz, reaching 60.00 dB at 712 Hz") != std::string::npos
+         && report.find("Cut from 4790 Hz to 7713 Hz, reaching 14.00 dB at 6078 Hz") != std::string::npos,
+            "manual cut boundaries or depths incorrect");
+    require(again->edits->correctionGainDb == 0, "unity gain drifted");
+    source.setBandValueDb(13, 0);
+    source.setContinuousFromUi(tonetrace::product::kCorrectionGainIndex, 3);
+    const auto gainOnly = source.exportableModel(false);
+    require(gainOnly && gainOnly->edits && target.importModel(gainOnly->model, &*gainOnly->edits).ok
+            && std::abs(target.graphRenderSettings().correctionGainDb - 3) < 1e-5, "gain-only model lost trim");
+    auto render = target.graphRenderSettings();
+    render.manualGains = { 4, -6, 0, 5 };
+    const auto crossing = describeEq(manualBase(4), render, 60);
+    require(crossing.find("Boost from 20.0 Hz to 50.2 Hz") != std::string::npos
+         && crossing.find("Cut from 50.2 Hz to 2000 Hz") != std::string::npos,
+            "interpolated zero crossing missed");
+    source.releaseResources();
+    target.releaseResources();
+}
+
 void testSoloLifetimeAndReading()
 {
     using namespace tonetrace::product;
@@ -1155,6 +1199,7 @@ void testSoloLifetimeAndReading()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testManualModelRoundTrip();
     testSoloLifetimeAndReading();
     testModelExportWithEdits();
     testConcurrentHostParameterChanges();

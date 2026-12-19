@@ -214,6 +214,7 @@ private:
     void resetPublishedCaptureStateForCommand(tonetrace::capture::WorkflowPhase phase,
                                                tonetrace::capture::Status status) noexcept;
     void resetWorkflowToReadyForStateLoad();
+    void applyModelControls(const tonetrace::CorrectionModel&, const tonetrace::jucebridge::CorrectionEdits*);
     void applyRestoredFrozenWorkflow(double confidence);
     void setStatus(tonetrace::capture::Status status) noexcept;
     void bumpReportRevision() noexcept;

@@ -158,17 +158,45 @@ bool changesLearnedCorrection(const CorrectionModel& model, const CorrectionEdit
                        [](double gain) { return std::abs(gain) > 1.0e-6; });
 }
 
+CorrectionModel manualBase(int resolution)
+{
+    CorrectionModel model;
+    model.mode = MatchMode::FullMix;
+    model.analysisLowHz = 20;
+    model.analysisHighHz = 20000;
+    model.resolution = resolution;
+    model.nodes = {{20, 0, 1}, {20000, 0, 1}};
+    return model;
+}
+
+static void validateFile(const ModelFile& file)
+{
+    const auto& edits = *file.edits;
+    validateEdits(edits);
+    if (file.model.resolution != static_cast<int>(edits.manualGains.size())) malformed();
+    if (edits.manualOnly)
+    {
+        if (file.model.analysisLowHz != 20 || file.model.analysisHighHz != 20000
+            || file.model.nodes.size() != 2 || file.model.nodes.front().frequencyHz != 20
+            || file.model.nodes.back().frequencyHz != 20000
+            || file.model.nodes.front().gainDb != 0 || file.model.nodes.back().gainDb != 0)
+            malformed();
+        for (auto gain : edits.manualGains) requireWithin(gain, -60, 60);
+    }
+}
+
 std::string serializeModelFile(const ModelFile& file)
 {
     const auto learned = serializeCorrectionModel(file.model);
     if (!file.edits.has_value()) return learned;
 
     const auto& edits = *file.edits;
-    validateEdits(edits);
+    validateFile(file);
     std::ostringstream stream;
     stream.imbue(std::locale::classic());
     stream << std::setprecision(17);
     stream << "ToneTraceModel 2\n" << learned.substr(learned.find('\n') + 1);
+    if (edits.manualOnly) stream << "section manual-eq 0\n";
     stream << "section settings 7\n"
            << "maximum-correction " << edits.maximumCorrectionDb << '\n'
            << "full-correction-range " << (edits.fullCorrectionRange ? 1 : 0) << '\n'
@@ -229,6 +257,11 @@ ModelFile deserializeModelFile(const std::string& bytes)
         seen.push_back(name);
         std::vector<std::string> content;
         for (std::size_t i = 0; i < count; ++i) content.push_back(lines.require());
+        if (name == "manual-eq")
+        {
+            if (count != 0) malformed();
+            file.edits->manualOnly = true;
+        }
         if (name == "settings") readSettings(content, *file.edits);
         if (name == "bands")
         {
@@ -246,7 +279,7 @@ ModelFile deserializeModelFile(const std::string& bytes)
         }
     }
     if (!isSeen("settings") || !isSeen("bands")) malformed();
-    validateEdits(*file.edits);
+    validateFile(file);
     return file;
 }
 

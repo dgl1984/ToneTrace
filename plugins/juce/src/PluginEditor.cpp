@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "correction/ToneTraceCurveReport.h"
 #include "platform/ToneTraceAnnouncements.h"
 #include "tonetrace/tonetrace_describe.h"
 #include "PluginProcessor.h"
@@ -39,24 +40,32 @@ class KeyboardHelp final : public juce::Component
 public:
     KeyboardHelp()
     {
-        setSize(510, 424);
+        setSize(466, 550);
         setTitle("Tone Trace keyboard help");
         keys.setContent("SOLO AND PLAYBACK\n"
-            "S    Toggle solo      L    Lock or unlock the current range\n"
-            "Solo stays on when closed and affects offline renders.\n"
-            "B    Toggle bypass      T or F2    Toggle Trace Curve\n"
-            "P    Greatest positive boost      C    Greatest negative cut\n\n"
+            "S    Toggle solo\n"
+            "L    Lock or unlock the current range\n"
+            "B    Toggle bypass\n"
+            "T    Toggle Trace Curve\n"
+            "F2    Toggle Trace Curve\n"
+            "P    Greatest positive boost\n"
+            "C    Greatest negative cut\n\n"
             "FILES AND SETTINGS\n"
-            "I    Export impulse response      E    Export model\n"
-            "M    Import model      O    Options      H    Keyboard help\n\n"
+            "I    Export impulse response\n"
+            "E    Export correction model or manual EQ\n"
+            "M    Import model\n"
+            "O    Options\n"
+            "H    Keyboard help\n\n"
             "BAND CONTROLS\n"
-            "Left or Right    Previous or next band\n"
-            "Up or Down    Adjust 1 dB      Page Up or Down    6 dB\n"
-            "0 or N    Set band to 0 dB      Enter    Type a value\n"
-            "Ctrl+Tab / Ctrl+Shift+Tab    Next / previous page\n"
-            "Space or Shift+Space    Toggle focused checkbox\n\n"
-            "In REAPER, enable Send all keyboard input to plug-in.\n"
-            "Press Escape to return to the previous control.", false);
+            "Left    Previous band\nRight    Next band\n"
+            "Up    Raise by 1 dB\nDown    Lower by 1 dB\n"
+            "Page Up    Raise by 6 dB\nPage Down    Lower by 6 dB\n"
+            "0    Set band to 0 dB\nN    Set band to 0 dB\n"
+            "Enter    Type a value\n"
+            "Ctrl+Tab    Next page\nCtrl+Shift+Tab    Previous page\n"
+            "Space    Toggle focused checkbox\nShift+Space    Toggle focused checkbox\n"
+            "Escape    Close help\n\n"
+            "Solo remains active when closed and affects renders.", false);
         keys.applyFontToAllText(tonetrace::ui::type::section());
         keys.setExplicitFocusOrder(1);
         close.setExplicitFocusOrder(2);
@@ -358,8 +367,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
         selection.locked = lock_.getToggleState();
         processor_.setSoloSelection(selection);
         syncSolo();
-        announceTransferResult(selection.locked ? "Solo locked. " + subtitle_.getText()
-                                                : "Solo unlocked. Focus a band or select a page.", false);
+        announceTransferResult(selection.locked ? "Solo locked." : "Solo unlocked.", false);
     };
     addAndMakeVisible(lock_);
     boost_.setTitle("Go to greatest positive boost (P)");
@@ -666,7 +674,8 @@ void ToneTraceEditor::updateStatusField()
         button->setColour(juce::TextButton::textColourOffId, recommended ? tonetrace::ui::colour::background : tonetrace::ui::colour::text);
     }
     const auto state = juce::String(tonetrace::capture::statusText(static_cast<tonetrace::capture::Status>(status)));
-    subtitle_.setText(state + " | Output gain "
+    if (!displayedSolo_.range.active())
+        subtitle_.setText(state + " | Output gain "
         + juce::String(processor_.continuousValue(tonetrace::product::kCorrectionGainIndex), 1) + " dB"
         + (processor_.toggleValue(tonetrace::product::kBypassIndex) ? " | BYPASSED" : ""), juce::dontSendNotification);
 
@@ -891,20 +900,38 @@ void ToneTraceEditor::updateGraph()
             for (auto* capture : { &graphSnapshot_->reference, &graphSnapshot_->target })
                 if (capture->fftSize == 1) capture->points.clear();
         graphSurface_.updateFromState(graphSnapshot_.get(), graphSettings_, maximum);
-        tonetrace::ProfileSnapshot empty;
-        auto& description = graphSnapshot_ ? *graphSnapshot_ : empty;
-        description.renderSettings = graphSettings_;
-        description.matchSettings.maximumCorrectionDb = maximum;
-        if (description.reference.fftSize == 1 || description.target.fftSize == 1)
+        const auto detail = [&](const tonetrace::CorrectionModel& model)
         {
-            completedDescription_ = juce::String("Imported correction model. Original spectra are not stored in the model.\n\nCorrection\n") + juce::String::fromUTF8(tonetrace::describeCorrection(
-                    description.uncappedModel, maximum, graphSettings_).c_str());
-            for (const auto* capture : { &description.reference, &description.target })
-                if (!capture->points.empty())
-                    completedDescription_ += juce::String(capture == &description.target ? "\n\nTarget\n" : "\n\nReference\n")
-                        + juce::String::fromUTF8(tonetrace::describeCapture(*capture).c_str());
+            return juce::String::fromUTF8(tonetrace::jucebridge::describeEq(model, graphSettings_, maximum).c_str());
+        };
+        if (!graphSnapshot_)
+        {
+            completedDescription_ = tonetrace::hasManualCorrection(graphSettings_)
+                ? "Manual EQ\n\n" + detail(tonetrace::jucebridge::manualBase(processor_.bandCount()))
+                : juce::String("No correction yet. Capture a Reference or adjust a band.");
         }
-        else completedDescription_ = juce::String::fromUTF8(tonetrace::curveDescriptionText(description).c_str());
+        else
+        {
+            auto& profile = *graphSnapshot_;
+            profile.renderSettings = graphSettings_;
+            profile.matchSettings.maximumCorrectionDb = maximum;
+            if (profile.reference.fftSize == 1 || profile.target.fftSize == 1)
+            {
+                completedDescription_ = "Imported correction model. Original spectra are not stored in the model.";
+                for (const auto* capture : { &profile.reference, &profile.target })
+                    if (!capture->points.empty())
+                        completedDescription_ += juce::String(capture == &profile.target ? "\n\nTarget\n" : "\n\nReference\n")
+                            + juce::String::fromUTF8(tonetrace::describeCapture(*capture).c_str());
+            }
+            else
+            {
+                const auto report = tonetrace::describeToneTrace(profile);
+                completedDescription_ = "Tone Trace summary\n" + juce::String::fromUTF8(report.summary.c_str())
+                    + "\n\nReference\n" + juce::String::fromUTF8(report.reference.c_str())
+                    + "\n\nTarget\n" + juce::String::fromUTF8(report.target.c_str());
+            }
+            completedDescription_ += "\n\nCorrection\n" + detail(profile.uncappedModel);
+        }
     }
     updateTransferAvailability();
     // Stage transitions and capture progress still refresh the contextual report.
@@ -1035,7 +1062,10 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         {
             case 'S':
                 solo_.setToggleState(!solo_.getToggleState(), juce::sendNotificationSync);
-                announceTransferResult(displayedSolo_.range.active() ? subtitle_.getText() : "Solo off", false);
+                announceTransferResult(displayedSolo_.range.active()
+                    ? "Solo on, " + juce::String(displayedSolo_.range.low, 1) + " to "
+                        + juce::String(displayedSolo_.range.high, 1) + " Hz."
+                    : juce::String("Solo off."), false);
                 return true;
             case 'L':
                 if (displayedSolo_.range.active()) lock_.setToggleState(!lock_.getToggleState(), juce::sendNotificationSync);
@@ -1264,9 +1294,9 @@ void ToneTraceEditor::syncSolo()
         ? juce::String(selection.locked ? "Locked" : "Solo")
             + (selection.count == 1 ? " band " : " bands ") + juce::String(selection.first + 1)
             + (selection.count == 1 ? juce::String{} : " to " + juce::String(selection.first + selection.count))
-            + "  |  " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz  |  Affects renders"
+            + "  |  " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz"
         : juce::String("Capture a Reference. Learn a Target. Refine the correction.");
-    subtitle_.setText(label, juce::dontSendNotification);
+    subtitle_.setText(r.active() ? label + "  |  Affects renders" : label, juce::dontSendNotification);
     subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
     solo_.setDescription(r.active() ? label + ". Switch off for the full mix."
                                    : "Listen to the focused band or the selected band page.");
@@ -1546,6 +1576,11 @@ juce::MessageBoxOptions ToneTraceEditor::exportPrompt(bool model)
 
 void ToneTraceEditor::chooseExport(int kind)
 {
+    if (kind == 3 && !processor_.profileActive() && !tonetrace::hasManualCorrection(processor_.graphRenderSettings()))
+    {
+        announceTransferResult("Adjust a band or Correction Gain, or learn a correction first.", true);
+        return;
+    }
     if (kind == 3 && processor_.correctionHasEdits())
     {
         const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
@@ -1562,7 +1597,7 @@ void ToneTraceEditor::chooseExport(int kind)
     if (!displayedSolo_.range.active()) { chooseImpulse({}); return; }
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     const auto range = displayedSolo_.range;
-    announceTransferResult("Soloed impulse response includes a bandpass filter. " + subtitle_.getText() + ". Soloed IR, Full IR, or Cancel.", false);
+    announceTransferResult("Soloed impulse response includes a bandpass filter. " + juce::String(range.low, 1) + " to " + juce::String(range.high, 1) + " Hz. Soloed IR, Full IR, or Cancel.", false);
     juce::AlertWindow::showAsync(exportPrompt(false), [safe, range](int result)
         {
             if (safe != nullptr && (result == 1 || result == 2))
@@ -1659,8 +1694,14 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
                 else
                 {
                     const auto model = safe->processor_.exportableModel(withEdits);
-                    if (!model.has_value()) throw std::runtime_error("No learned correction model is available to export yet.");
+                    if (!model.has_value()) throw std::runtime_error("No manual EQ or learned correction is available.");
                     tonetrace::jucebridge::saveModelFile(toneTraceFilesystemPath(file), *model);
+                    if (model->edits && model->edits->manualOnly)
+                    {
+                        safe->announceTransferResult("Manual EQ exported.", false);
+                        safe->fileChooser_.reset();
+                        return;
+                    }
                 }
                 static constexpr const char* completed[] {
                     "Impulse response exported.",
@@ -1696,13 +1737,14 @@ void ToneTraceEditor::chooseImport(int kind)
             try
             {
                 ToneTraceTransferResult result;
-                bool hasEdits = false;
+                bool hasEdits = false, manual = false;
                 if (kind == 0) result = safe->processor_.importReference(tonetrace::loadSpectrumCapture(toneTraceFilesystemPath(file)));
                 else if (kind == 1) result = safe->processor_.importTarget(tonetrace::loadSpectrumCapture(toneTraceFilesystemPath(file)));
                 else
                 {
                     const auto model = tonetrace::jucebridge::loadModelFile(toneTraceFilesystemPath(file));
                     hasEdits = model.edits.has_value();
+                    manual = hasEdits && model.edits->manualOnly;
                     result = safe->processor_.importModel(model.model, hasEdits ? &*model.edits : nullptr);
                 }
                 if (!result.ok) safe->announceTransferResult("Import failed: " + result.message, true);
@@ -1713,9 +1755,9 @@ void ToneTraceEditor::chooseImport(int kind)
                         "Target curve imported.",
                         "Correction model imported."
                     };
-                    auto message = juce::String(hasEdits ? "Correction model imported with its edits."
+                    auto message = juce::String(manual ? "Manual EQ imported." : hasEdits ? "Correction model imported with its edits."
                                                          : completed[juce::jlimit(0, 2, kind)]);
-                    if (kind == 2) message << " Original Reference and Target unavailable.";
+                    if (kind == 2 && !manual) message << " Original Reference and Target unavailable.";
                     if (!result.message.isEmpty()) message << " " << result.message;
                     safe->announceTransferResult(message, false);
                 }

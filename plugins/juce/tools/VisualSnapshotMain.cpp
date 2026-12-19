@@ -286,6 +286,39 @@ int main(int argc, char** argv)
         }
     }
 
+    // Manual-only transfer fixture: two cuts separated by several flat bands.
+    {
+        using namespace tonetrace::jucebridge;
+        CorrectionEdits edits;
+        edits.manualOnly = true;
+        edits.manualGains.assign(30, 0);
+        const double low[] = {-57, -59, -60, -24, -18};
+        std::copy_n(low, 5, edits.manualGains.begin() + 13);
+        edits.manualGains[24] = -14;
+        ToneTraceProcessor manual;
+        manual.prepareToPlay(48000, 512);
+        if (!manual.importModel(manualBase(30), &edits).ok) return 3;
+        const auto modelPath = std::filesystem::path(output.getChildFile("Manual-EQ.ttm").getFullPathName().toStdString());
+        const auto model = manual.exportableModel(false);
+        if (!model) return 3;
+        saveModelFile(modelPath, *model);
+        const auto reopened = loadModelFile(modelPath);
+        if (!reopened.edits || !manual.importModel(reopened.model, &*reopened.edits).ok) return 3;
+        const auto audio = manual.exportableImpulseResponse();
+        if (!audio) return 3;
+        tonetrace::writeFloatWav(modelPath.parent_path() / "Manual-EQ.wav", *audio);
+        ToneTraceEditor manualView(manual);
+        for (const auto& size : sizes)
+        {
+            manualView.setSize(size.width, size.height);
+            const auto name = juce::String(size.name) + "_manual-eq.png";
+            const auto result = renderAndWritePng(manualView, output.getChildFile(name), diagnostics);
+            ok = ok && result.ok;
+            manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
+            inspectFocusableChildren(manualView, name, focusManifest, ok);
+        }
+    }
+
     // Populated curves and bypass must be reviewed as well as the empty layout.
     tonetrace::CorrectionModel model;
     model.mode = tonetrace::MatchMode::FullMix;

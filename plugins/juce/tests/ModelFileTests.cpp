@@ -149,6 +149,7 @@ int main()
     requireRejected(replaced(text, "ToneTraceModel 2", "ToneTraceModel 3"), "a newer version");
     requireRejected(text.substr(0, text.rfind('\n', text.size() - 2) + 1), "a file that was cut off");
     requireRejected(replaced(text, "section bands 3", "section bandz 3"), "missing bands");
+    requireRejected(replaced(text, "section settings 7", "section manual-eq 0\nsection settings 7"), "manual tag on learned model");
     requireRejected(replaced(text, "section settings 7", "section settings 6"), "a wrong count");
     requireRejected(replaced(text, "strength -0.25", "strength 5"), "impossible strength");
     requireRejected(replaced(text, "strength -0.25", "strength nan"), "strength that is no number");
