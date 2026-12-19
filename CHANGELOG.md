@@ -2,10 +2,13 @@
 
 Changes to Tone Trace EQ, with the newest first.
 
-## [Unreleased]
+## [2.0]
 
+- Find the nearest frequency with F. Jump to the greatest positive boost or negative cut with P or C. Press H for keyboard help.
+- Solo a band or band page with S. Lock its range with L. Solo affects renders and can be included in an impulse response.
+- Save and reopen manual EQ as a version 2 Model. Curve Description reports separate boosts and cuts and where they reach their strongest points.
 - **Export → Correction Model** can include your edits: band edits, Correction Strength, Q / Sharpness, Correction Gain, Maximum Correction or Full Correction Range, and the Correction Range. Tone Trace asks when there are any, and importing the file restores them.
-- Such a file has version 2 of the model format and cannot be opened by Tone Trace 1.3 and earlier. It also lists the finished curve, so that other programs can read what is heard. A model without edits is written exactly as before.
+- Such a file has version 2 of the Model format and cannot be opened by Tone Trace 1.3 and earlier. It also lists the finished curve, so that other programs can read what is heard. A Model without edits is written exactly as before.
 
 ## [1.3]
 

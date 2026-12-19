@@ -1,27 +1,27 @@
-# Tone Trace EQ
+# Tone Trace EQ 2.0
 
-Tone Trace EQ is a free match EQ from **Lanes Audio** for Windows (VST3 and CLAP). It compares the tone of two recordings and builds an EQ curve you can adjust by ear.
+Tone Trace EQ is a free matching EQ and graphic equalizer from **Lanes Audio** for Windows (VST3 and CLAP). Use up to 120 bands to adjust a recording manually, match it to another recording, or edit the result of a match.
 
-Say you need to replace a line of narration, but the microphone you have today sounds brighter than the one you used for the session. Play a few lines from the original recording as your **Reference**, then play the new take as your **Target**. Tone Trace works out an EQ curve for the new take. Play it alongside the original and listen to how the edit sounds.
-
-The same approach works with instruments, mixes, and restoration work. Choose passages that give you a fair comparison. A muted trumpet and an open trumpet will sound different even through the same microphone. The [manual](MANUAL.md#choosing-material-and-a-mode) has more examples.
+For example, when replacing a line of narration, use the original recording as the **Reference** and the replacement line as the **Target**. The **Correction** is the EQ Tone Trace applies to the Target. Save it as a **Model** (`.ttm`) to use it in another project. You can also save a manual EQ as a Model. See [Your first match](MANUAL.md#your-first-match) for step-by-step instructions.
 
 ## Working with the result
 
-If the new take sounds closer but a little too dark, ease back **Correction Strength**. If only the top end needs work, limit the correction to that range. You can try another matching mode with the same captures or adjust individual frequencies with up to 120 bands. Those bands also work as a graphic EQ on their own.
+If the new take sounds closer but a little too dark, ease back **Correction Strength**. If only the top end needs work, limit the Correction to that range. You can try another matching mode with the same captures or adjust individual frequencies with up to 120 bands. Those bands also work as a graphic EQ on their own.
+
+To go straight to a frequency, press **F**, type **1k** and press **Enter**. Press **S** to solo the nearest band while audio plays. Press **S** again to hear the full mix. Solo stays active when you close the editor and affects renders.
 
 The graph shows what Tone Trace measured and where it applied EQ. **Curve Description** gives you the comparison in words. With **Trace Curve** on, moving from band to band plays a tone at each band's frequency. You can capture both recordings, read the results, and enter exact adjustments using a keyboard and screen reader.
 
-When the match sounds right, choose **Freeze Correction**. You can still edit it later, and your project saves the curve and your adjustments. A finished correction works live with no lookahead and zero reported plug-in latency. You can also save the Reference for the next session, save the correction model, or export an impulse response to use in a convolution processor.
+When the match sounds right, choose **Freeze Correction**. You can still edit it later, and your project saves the curve and your adjustments. A finished Correction works live with no lookahead and zero reported plug-in latency. You can also save the Reference for the next session, save the Model, or export an impulse response to use in a convolution processor.
 
 ## Download and install
 
-Get the public packages from [GitHub Releases](https://github.com/dgl1984/ToneTrace/releases). This guide covers **Tone Trace 1.3** for **Windows 10/11 x64**. The package version is **1.3.0**. See the [release notes](RELEASE_NOTES.md) for package details and upgrade information.
+Get the public packages from [GitHub Releases](https://github.com/dgl1984/ToneTrace/releases). This guide covers **Tone Trace EQ 2.0** for **Windows 10/11 x64**. The package version is **2.0.0**. See the [release notes](RELEASE_NOTES.md) for package details and upgrade information.
 
 Extract the Windows ZIP and copy the format your host uses:
 
-- **CLAP:** copy `plugins\clap\Tone Trace EQ.clap` to `C:\Program Files\Common Files\CLAP\`.
-- **VST3:** copy the complete `plugins\vst3\Tone Trace EQ.vst3` folder to `C:\Program Files\Common Files\VST3\`. Keep the bundle together.
+- **CLAP** — Copy `Tone Trace EQ.clap` and the supplied `nvdaControllerClient.dll` together into `C:\Program Files\Common Files\CLAP\`. Keep the DLL beside the plug-in for NVDA announcements.
+- **VST3** — Copy the entire `Tone Trace EQ.vst3` folder into `C:\Program Files\Common Files\VST3\`. Keep the files inside it together.
 
 Rescan plug-ins in your host if needed. Both formats have the same matching features and editor. For your first session, follow [Your first match](MANUAL.md#your-first-match).
 
