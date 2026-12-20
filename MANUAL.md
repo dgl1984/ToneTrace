@@ -479,7 +479,8 @@ A Model contains neither the Reference nor the Target. To let someone redo the m
 
 1. In Tone Trace, choose the file that suits your goal.
    - **Start with the learned match.** Press **E** or choose **Export → Correction Model**. Choose **Learned only** if prompted. An unedited match saves directly. This gives Tonal Alloy a version 1 `.ttm` file without your manual adjustments or Correction Strength setting.
-   - **Start with the sound you have now.** Turn Solo off to export the full mix, then press **I** to export a `.wav` impulse response. This includes Correction Strength and your band edits. Use this route for manual EQ too. **Include edits** and manual EQ save version 2 Models. Tonal Alloy plans to support version 2 Models at release. With a build that supports them, you can open the edited or manual `.ttm` directly in step 2. If your build reports a newer Model version, use the WAV instead.
+   - **Start with your edited match or manual EQ.** Press **E** and choose **Include edits** if prompted. Manual EQ saves directly. Tonal Alloy reads the finished curve from the version 2 `.ttm` and fits its own bands to it.
+   - **For older builds that cannot open version 2**, press **I** to export a WAV impulse response. If Solo is on, choose **Full IR** to include the entire Correction.
 2. Open Tonal Alloy on the Target track. Start with a flat EQ if you want to compare the two plug-ins directly. Tonal Alloy adds the imported bands to any already in use.
 3. Press **Ctrl+O** in Tonal Alloy and select the file. Compare the offered band counts and their reported differences from the original curve. Fewer bands give you fewer controls to manage. More bands can follow finer details.
 4. Bypass Tone Trace before listening through Tonal Alloy so you apply the correction only once. To compare, switch between the two plug-ins with only one active at a time. Adjust or automate the bands you want to change.

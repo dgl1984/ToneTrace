@@ -4,12 +4,39 @@ Changes to Tone Trace EQ, with the newest first.
 
 ## [2.0]
 
-- Press R to focus Correction Resolution without changing the band count.
-- Find the nearest frequency with F. Jump to the greatest positive boost or negative cut with P or C. Press H for keyboard help.
-- Solo a band or band page with S. Lock its range with L. Solo affects renders and can be included in an impulse response.
-- Save and reopen manual EQ as a version 2 Model. Curve Description reports separate boosts and cuts and where they reach their strongest points.
-- **Export → Correction Model** can include your edits: band edits, Correction Strength, Q / Sharpness, Correction Gain, Maximum Correction or Full Correction Range, and the Correction Range. Tone Trace asks when there are any, and importing the file restores them.
-- Such a file has version 2 of the Model format and cannot be opened by Tone Trace 1.3 and earlier. It also lists the finished curve, so that other programs can read what is heard. A Model without edits is written exactly as before.
+### Save a manual graphic EQ
+
+- Build an EQ with up to 120 bands without capturing a Reference or Target. Press **E** to save it as a Model (`.ttm`) and **M** to reopen it. You can keep editing individual bands in another session.
+- Press **R** to focus **Correction Resolution** without changing the band count. From Capture, this opens Correction. On a Bands page, you stay on that page.
+
+### Find and hear what changed
+
+- Press **F**, type a frequency such as `1k` or `127.1 Hz`, and press **Enter** to focus the nearest band.
+- Press **P** for the greatest boost or **C** for the deepest cut. Both commands compare band values before Correction Gain.
+- **Curve Description** now lists each boost and cut separately, including the frequency range it covers and where it reaches its strongest point.
+
+### Solo a band or a whole page
+
+- Focus a band and press **S** to hear it in isolation. To solo the whole page instead, start from the page selector. Press **L** to lock the listening range while you explore other bands.
+- **Solo affects renders and stays active when you close the editor.** Your project remembers both Solo and Lock. Press **S** again to return to the full mix.
+- Press **I** while Solo is active to export either the soloed range or the full Correction as a WAV impulse response.
+
+### Keyboard and screen-reader access
+
+- Press **H** for keyboard help and **Escape** to close it. Use the arrow keys to read help, Workflow Status, Curve Readout and Curve Description. You can also select and copy text.
+- On Windows, Tone Trace can speak directly through NVDA. If the controller library is unavailable, it uses Windows accessibility notifications.
+- The new controls expose names, roles and states through the accessibility framework used by [Victor Tsaran](https://github.com/vick08) for the Mac port. The universal macOS build passed automated checks. **VoiceOver has not been manually tested for 2.0.**
+
+### Save a match with your edits
+
+- Choose **Include edits** to save a version 2 Model with your band edits, Correction Strength, Q / Sharpness, Correction Gain, correction limits and frequency range. Reopening the Model restores those settings.
+- For Tone Trace 1.3 and earlier, choose **Learned only** to save the original match as a version 1 Model. Unedited matches still save in that format automatically. Tone Trace 2.0 opens both versions.
+
+### Take a match into Tonal Alloy
+
+[Nick](https://github.com/Nick6489) added [Tone Trace curve import](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md) to Tonal Alloy. It approximates the match with EQ bands you can edit and automate in your DAW. For example, you can soften a few sharp consonants without changing the rest of a matched narration take.
+
+Version 2 Models include the finished curve. Choose **Include edits** or save a manual EQ, then press **Ctrl+O** in Tonal Alloy to open the `.ttm`. For older builds that only read version 1, export a WAV impulse response to carry over your adjustments.
 
 ## [1.3]
 

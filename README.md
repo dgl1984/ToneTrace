@@ -20,7 +20,7 @@ When the match sounds right, choose **Freeze Correction**. You can still edit it
 
 You can open a learned Tone Trace Model in [Tonal Alloy](https://github.com/Nick6489/TonalAlloy). It turns the curve into EQ bands you can edit and automate. For example, if a replacement line of narration matches the original except for a few sharp consonants, you can ease back the high frequencies just for those words.
 
-Export a **Correction Model** (`.ttm`) and choose **Learned only** if prompted. Tonal Alloy plans to support version 2 Models at release. With a compatible build, choose **Include edits** or save your manual EQ directly. For builds that only read version 1, export an **impulse response** (`.wav`) to carry over your adjustments. In Tonal Alloy, press **Ctrl+O** to open the file. See [Using a Tone Trace Model in Tonal Alloy](MANUAL.md#using-a-tone-trace-model-in-tonal-alloy) for the steps and how to compare the result.
+Press **E** to export a Model (`.ttm`). Choose **Include edits** for your adjusted curve or **Learned only** for the original match. Manual EQ saves directly. In Tonal Alloy, press **Ctrl+O** to open the file. See [Using a Tone Trace Model in Tonal Alloy](MANUAL.md#using-a-tone-trace-model-in-tonal-alloy) for the steps and how to compare the result.
 
 ## Download and install
 

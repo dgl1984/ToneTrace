@@ -2,6 +2,8 @@
 
 An early Christmas present from Lanes Audio.
 
+[Read the full Tone Trace 2.0 changelog](https://github.com/dgl1984/ToneTrace/blob/main/CHANGELOG.md#20)
+
 ## Finding and adjusting bands
 
 - Press **R** to focus Correction Resolution without changing its value. From Capture, R opens the Correction page. On a Bands page, you stay on that page.
@@ -39,7 +41,7 @@ For manual EQ, a WAV impulse response lets someone use your settings in a convol
 
 ## Taking a match into Tonal Alloy
 
-Thanks to [Nick](https://github.com/Nick6489) for [Tonal Alloy](https://github.com/Nick6489/TonalAlloy), which converts a Tone Trace curve into EQ bands you can edit and automate. Version 2 Model import is planned for Tonal Alloy’s release. For builds that read only version 1, choose **Learned only** or export a WAV impulse response to carry over your adjustments.
+Thanks to [Nick](https://github.com/Nick6489) for [Tonal Alloy](https://github.com/Nick6489/TonalAlloy), which converts a Tone Trace curve into EQ bands you can edit and automate. Tonal Alloy now [reads version 2 Models](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md). Choose **Include edits** to transfer your adjusted curve. For builds that read only version 1, choose **Learned only** or export a WAV impulse response to carry over your adjustments.
 
 See [installation and upgrades](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#getting-started) and [which file to send](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#which-file-should-i-send).
 
