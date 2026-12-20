@@ -32,12 +32,25 @@ void ToneTraceBandSlider::paint(juce::Graphics& g)
     g.setColour(tonetrace::ui::colour::border);
     g.drawHorizontalLine(getHeight() / 2, 0.0f, static_cast<float>(getWidth()));
     juce::Slider::paint(g);
+    if (hasKeyboardFocus(true))
+    {
+        g.setColour(tonetrace::ui::colour::focus);
+        g.drawRect(getLocalBounds(), 2);
+    }
 }
 
 void ToneTraceBandSlider::focusGained(juce::Component::FocusChangeType cause)
 {
     juce::Slider::focusGained(cause);
+    repaint();
     if (onFocus) onFocus(bandIndex_);
+}
+
+void ToneTraceBandSlider::focusLost(juce::Component::FocusChangeType cause)
+{
+    juce::Slider::focusLost(cause);
+    if (onBlur) onBlur();
+    repaint();
 }
 
 void ToneTraceBandSlider::setBandIdentity(std::size_t bandIndex, double frequencyHz, double limitDb)

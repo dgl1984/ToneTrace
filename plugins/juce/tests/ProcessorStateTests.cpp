@@ -793,6 +793,122 @@ void testRestoredEditorControls()
 }
 }
 
+void testReopenBandFocus()
+{
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    processor.setToggleFromUi(tonetrace::product::kToneNotificationsIndex, false);
+    auto* loop = juce::MessageManager::getInstance();
+    auto checkBand = [](ToneTraceEditor& editor)
+    {
+        auto* band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
+        require(band && editor.isParentOf(band) && band->isShowing() && band->bandIndex() == 16,
+                "reopened editor must focus the original 1k band on its visible page");
+    };
+    {
+        ToneTraceEditor editor(processor);
+        editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+        editor.setVisible(true);
+        editor.keyPressed(juce::KeyPress('F'));
+        loop->runDispatchLoopUntil(60);
+        auto& field = editor.snapshotFrequency();
+        if (!field.hasKeyboardFocus(true)) return;
+        field.setText("1k");
+        field.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+        loop->runDispatchLoopUntil(100);
+        checkBand(editor);
+        editor.setVisible(false);
+        loop->runDispatchLoopUntil(60);
+        editor.setVisible(true);
+        loop->runDispatchLoopUntil(100);
+        checkBand(editor);
+        editor.setVisible(false);
+    }
+    ToneTraceEditor reopened(processor);
+    reopened.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    reopened.setVisible(true);
+    loop->runDispatchLoopUntil(100);
+    checkBand(reopened);
+    require(juce::Component::getCurrentlyFocusedComponent()->keyPressed(juce::KeyPress(juce::KeyPress::upKey))
+            && near(processor.bandValueDb(16), 1.0, 1e-6), "Up after reopen must edit the restored band");
+    std::cout << "Band reopen passed for hidden and recreated editors\n";
+}
+
+void testFindBandFocus()
+{
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 256);
+    processor.setToggleFromUi(tonetrace::product::kToneNotificationsIndex, false);
+    ToneTraceEditor editor(processor);
+    editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    editor.setVisible(true);
+    auto* loop = juce::MessageManager::getInstance();
+    auto& field = editor.snapshotFrequency();
+    auto focusedBand = []() -> int
+    {
+        if (auto* band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent()))
+            return static_cast<int>(band->bandIndex());
+        return -1;
+    };
+
+    require(editor.keyPressed(juce::KeyPress('F')), "open Find");
+    loop->runDispatchLoopUntil(60);
+    if (!field.hasKeyboardFocus(true))
+    {
+        std::cout << "Find focus unavailable without a focused native peer\n";
+        return;
+    }
+    field.setText("1k");
+    field.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
+    loop->runDispatchLoopUntil(200);
+    require(focusedBand() == 16, "Return must leave focus on the reported band, not Find");
+    auto* slider = juce::Component::getCurrentlyFocusedComponent();
+    require(slider->keyPressed(juce::KeyPress(juce::KeyPress::upKey))
+            && near(processor.bandValueDb(16), 1.0, 1e-6) && near(processor.bandValueDb(17), 0.0, 1e-6),
+            "Up after Find must edit only the found band");
+    require(slider->keyPressed(juce::KeyPress(juce::KeyPress::rightKey)) && focusedBand() == 17,
+            "Right after Find must navigate from the found band");
+    editor.keyPressed(juce::KeyPress('F'));
+    field.setText("bad");
+    field.onReturnKey();
+    require(field.hasKeyboardFocus(true), "invalid frequency lost focus");
+    field.onEscapeKey();
+    require(focusedBand() == 17, "Escape must restore the original band");
+    editor.keyPressed(juce::KeyPress('F'));
+    field.setText("25k");
+    for (auto* child : editor.getChildren())
+        if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getTitle() == "Go to nearest band")
+        {
+            button->grabKeyboardFocus();
+            button->triggerClick();
+        }
+    loop->runDispatchLoopUntil(250);
+    require(!field.isVisible() && focusedBand() == 29, "Go must focus the last band across pages");
+    editor.keyPressed(juce::KeyPress('F'));
+    for (auto* child : editor.getChildren())
+        if (auto* button = dynamic_cast<juce::Button*>(child); button && button->getTitle() == "Cancel frequency search")
+            button->triggerClick();
+    loop->runDispatchLoopUntil(150);
+    require(!field.isVisible() && focusedBand() == 29, "Cancel must restore the last band");
+    processor.setBandValueDb(0, -2.0);
+    require(editor.keyPressed(juce::KeyPress('P')) && focusedBand() == 16, "boost jump focus");
+    require(editor.keyPressed(juce::KeyPress('C')) && focusedBand() == 0, "cut jump focus");
+    editor.keyPressed(juce::KeyPress('S'));
+    editor.keyPressed(juce::KeyPress('F'));
+    field.setText("1k");
+    field.onReturnKey();
+    require(focusedBand() == 16 && processor.soloSelection().first == 16
+            && processor.soloSelection().count == 1, "unlocked Solo must follow Find");
+    require(editor.keyPressed(juce::KeyPress('L')), "lock solo after Find");
+    const auto locked = processor.soloSelection();
+    editor.keyPressed(juce::KeyPress('F'));
+    field.setText("1");
+    field.onReturnKey();
+    require(focusedBand() == 0 && processor.soloSelection() == locked,
+            "locked Solo must hold its range while Find moves focus");
+    std::cout << "Find focus passed for Return, Go, editing, navigation, cancel, extrema and Solo\n";
+}
+
 void testGuardDuringBypass()
 {
     using namespace tonetrace::product;
@@ -1522,6 +1638,8 @@ int main()
     testReferenceReportAtCaptureFull();
     testRestoredEditorControls();
     testManualImpulseRange();
+    testFindBandFocus();
+    testReopenBandFocus();
     testGuardDuringBypass();
     testAuditRegressions();
     testRestoreExceptionRecovery();

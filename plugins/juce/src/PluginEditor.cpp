@@ -379,7 +379,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     };
     addAndMakeVisible(lock_);
     find_.setTitle("Find nearest frequency (F)");
-    find_.onCommand = [this] { showFind(true); };
+    find_.onCommand = [this] { openFind(); };
     frequency_.setTitle("Find nearest frequency in Hz or kHz");
     frequency_.setName(frequency_.getTitle());
     frequency_.setDescription("Enter a frequency such as 1k or 1000 Hz. Return finds the nearest band. Escape cancels.");
@@ -393,7 +393,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     frequency_.setColour(juce::TextEditor::textColourId, colour::text);
     frequency_.setFont(type::small());
     frequency_.onReturnKey = go_.onCommand = [this] { jumpFrequency(); };
-    frequency_.onEscapeKey = cancelFind_.onCommand = [this] { showFind(false); };
+    frequency_.onEscapeKey = cancelFind_.onCommand = [this] { cancelFrequencySearch(); };
     addChildComponent(frequency_);
     addChildComponent(go_);
     addChildComponent(cancelFind_);
@@ -637,6 +637,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
 
 ToneTraceEditor::~ToneTraceEditor()
 {
+    for (auto& band : bandControls_) band->onBlur = nullptr;
     stopTimer();
     processor_.removeChangeListener(this);
     cancelPendingUpdate();
@@ -1047,22 +1048,32 @@ void ToneTraceEditor::showKeyboardHelp()
     }
 }
 
-void ToneTraceEditor::showFind(bool open)
+void ToneTraceEditor::setFindControlsVisible(bool open)
 {
-    if (open && !frequency_.isVisible())
-        beforeFind_ = juce::Component::getCurrentlyFocusedComponent();
     for (auto* button : { &find_, &boost_, &cut_, &help_ }) button->setVisible(!open);
     go_.setVisible(open);
     cancelFind_.setVisible(open);
     frequency_.setVisible(open);
-    if (open)
-    {
-        frequency_.grabKeyboardFocus();
-        frequency_.selectAll();
-    }
-    else if (beforeFind_ && isParentOf(beforeFind_) && beforeFind_->isShowing())
+}
+
+void ToneTraceEditor::openFind()
+{
+    if (!frequency_.isVisible())
+        beforeFind_ = juce::Component::getCurrentlyFocusedComponent();
+    setFindControlsVisible(true);
+    frequency_.grabKeyboardFocus();
+    frequency_.selectAll();
+}
+
+void ToneTraceEditor::cancelFrequencySearch()
+{
+    setFindControlsVisible(false);
+    if (beforeFind_ && isParentOf(beforeFind_) && beforeFind_->isShowing()
+        && beforeFind_->isEnabled())
         beforeFind_->grabKeyboardFocus();
-    else if (isShowing()) find_.grabKeyboardFocus();
+    else if (isShowing())
+        find_.grabKeyboardFocus();
+    beforeFind_ = nullptr;
 }
 
 void ToneTraceEditor::jumpFrequency()
@@ -1087,8 +1098,6 @@ void ToneTraceEditor::jumpFrequency()
     std::size_t index = 0;
     while (index + 1 < grid.size() && hz > std::sqrt(grid[index] * grid[index + 1])) ++index;
     jumpToBand(index, state.finalDb[index], "Nearest");
-    beforeFind_ = nullptr;
-    showFind(false);
 }
 
 void ToneTraceEditor::jumpExtreme(bool boost)
@@ -1108,10 +1117,52 @@ void ToneTraceEditor::jumpExtreme(bool boost)
 
 void ToneTraceEditor::jumpToBand(std::size_t index, double gain, const juce::String& reason)
 {
+    // Move off the search controls before hiding them. Only Cancel restores focus.
     moveBandFocus(index, 0);
+    if (frequency_.isVisible())
+    {
+        beforeFind_ = nullptr;
+        setFindControlsVisible(false);
+    }
     announceTransferResult(reason + ", band "
         + juce::String(static_cast<int>(index + 1)) + ", " + juce::String(processor_.bandFrequencyHz(index), 1)
         + " Hz, " + juce::String(gain, 2) + " dB" + (lock_.getToggleState() ? ". Solo locked." : ""), false);
+}
+
+void ToneTraceEditor::visibilityChanged()
+{
+    juce::AudioProcessorEditor::visibilityChanged();
+    if (isVisible()) queueBandRestore();
+}
+
+void ToneTraceEditor::parentHierarchyChanged()
+{
+    juce::AudioProcessorEditor::parentHierarchyChanged();
+    if (getPeer() != nullptr) queueBandRestore();
+}
+
+void ToneTraceEditor::queueBandRestore()
+{
+    if (restoreQueued_ || processor_.lastFocusedBandHz_ <= 0.0) return;
+    restoreQueued_ = true;
+    // Host wrappers may attach the peer before showing the editor.
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ToneTraceEditor>(this)]
+    {
+        if (safe == nullptr) return;
+        safe->restoreQueued_ = false;
+        const double hz = safe->processor_.lastFocusedBandHz_;
+        if (hz <= 0.0 || !safe->isShowing() || safe->getPeer() == nullptr
+            || safe->isCurrentlyBlockedByAnotherModalComponent() || safe->bandControls_.empty()
+            || safe->frequency_.isVisible()) return;
+        const juce::ScopedValueSetter<bool> restoring(safe->restoringBand_, true);
+        safe->rebuildViewPages(true);
+        const auto& bands = safe->bandControls_;
+        std::size_t index = 0;
+        while (index + 1 < bands.size()
+               && hz > std::sqrt(bands[index]->frequencyHz() * bands[index + 1]->frequencyHz()))
+            ++index;
+        if (!bands[index]->hasKeyboardFocus(true)) safe->moveBandFocus(index, 0);
+    });
 }
 
 void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
@@ -1138,7 +1189,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
     if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
     if (frequency_.isVisible())
     {
-        if (key.getKeyCode() == juce::KeyPress::escapeKey) { showFind(false); return true; }
+        if (key.getKeyCode() == juce::KeyPress::escapeKey) { cancelFrequencySearch(); return true; }
         if (frequency_.hasKeyboardFocus(true) || origin == &frequency_) return false;
     }
     const int code = key.getKeyCode();
@@ -1174,7 +1225,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
                 }
                 continuousControls_[tonetrace::product::kCorrectionResolutionIndex]->grabKeyboardFocus();
                 return true;
-            case 'F': showFind(true); return true;
+            case 'F': openFind(); return true;
             case 'P': jumpExtreme(true); return true;
             case 'C': jumpExtreme(false); return true;
             case 'I': chooseExport(0); return true;
@@ -1251,7 +1302,21 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
         slider->onUserValueChanged = [this](std::size_t band, double value) { processor_.setBandValueDb(band, value); triggerAsyncUpdate(); };
         slider->onNeutralize = [this](std::size_t band) { processor_.neutralizeBand(band); triggerAsyncUpdate(); };
         slider->onRequestExactEntry = [this](std::size_t band) { beginBandExactEntry(band); };
-        slider->onFocus = [this](std::size_t band) { traceIndex_ = static_cast<int>(band); auditionBand(traceIndex_); };
+        slider->onFocus = [this](std::size_t band)
+        {
+            traceIndex_ = static_cast<int>(band);
+            if (traceButton_.getToggleState())
+                graphSurface_.setTraceFrequency(processor_.bandFrequencyHz(band));
+            processor_.lastFocusedBandHz_ = bandControls_[band]->frequencyHz();
+            if (!restoringBand_) auditionBand(traceIndex_);
+        };
+        slider->onBlur = [this]
+        {
+            auto* next = juce::Component::getCurrentlyFocusedComponent();
+            if (isShowing() && next != nullptr && isParentOf(next)
+                && dynamic_cast<ToneTraceBandSlider*>(next) == nullptr)
+                processor_.lastFocusedBandHz_ = 0.0;
+        };
         slider->onNavigate = [this](std::size_t band, int delta) { moveBandFocus(band, delta); };
         slider->onToggleTrace = [this] { toggleTrace(); };
         slider->addKeyListener(this);

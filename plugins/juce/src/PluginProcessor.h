@@ -171,6 +171,9 @@ public:
         const tonetrace::jucebridge::CorrectionEdits* edits = nullptr);
 
 private:
+    // Message-thread only. Survives editor recreation, never saved in project state.
+    friend class ToneTraceEditor;
+    double lastFocusedBandHz_ = 0.0;
     struct StateParameterRecord
     {
         juce::Identifier key;

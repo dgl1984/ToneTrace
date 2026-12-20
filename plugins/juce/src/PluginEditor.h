@@ -31,6 +31,8 @@ public:
 
     void paint(juce::Graphics&) override;
     void resized() override;
+    void visibilityChanged() override;
+    void parentHierarchyChanged() override;
     bool keyPressed(const juce::KeyPress&) override;
 
    #if defined(TONETRACE_VISUAL_SNAPSHOT_BUILD)
@@ -69,6 +71,9 @@ private:
     void updateGraph();
     bool keyPressed(const juce::KeyPress&, juce::Component*) override;
     void toggleTrace();
+    void queueBandRestore();
+    bool restoreQueued_ = false;
+    bool restoringBand_ = false;
     void moveBandFocus(std::size_t band, int delta);
     void updateCurveReadout(double frequencyHz, bool bandReadout, bool announce = false);
     bool rebuildViewPages(bool preserveFocus);
@@ -116,7 +121,9 @@ private:
     ToneTraceCommandButton cancelFind_ { "Cancel", "Close frequency search without selecting a band." };
     juce::TextEditor frequency_;
     juce::Component::SafePointer<juce::Component> beforeFind_;
-    void showFind(bool open);
+    void setFindControlsVisible(bool visible);
+    void openFind();
+    void cancelFrequencySearch();
     void jumpFrequency();
     void jumpToBand(std::size_t index, double gain, const juce::String& reason);
     void jumpExtreme(bool boost);
