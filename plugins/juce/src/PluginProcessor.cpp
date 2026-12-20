@@ -470,6 +470,8 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
     gainSmoother_.setTargetValue(targetGain);
 
     const bool bypassed = toggleParameters_[tonetrace::product::kBypassIndex]->get();
+    const float guard = juce::Decibels::decibelsToGain(
+        continuousParameters_[tonetrace::product::kEmergencyClipGuardIndex]->get());
     for (int offset = 0; offset < numSamples;)
     {
         const int count = std::min(scratchSamples, numSamples - offset);
@@ -506,18 +508,14 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         renderGeneratedTone(outputs, channels, static_cast<std::size_t>(count));
 
-        // Released Emergency Clip Guard is a plug-in-output safety ceiling and
-        // deliberately is not part of exported impulse responses.
-        if (!bypassed)
-        {
-            const float guard = juce::Decibels::decibelsToGain(
-                continuousParameters_[tonetrace::product::kEmergencyClipGuardIndex]->get());
+        // Protect the wet contribution until the fade reaches dry. The dry
+        // input must remain untouched even when it exceeds the guard.
+        if (!bypassed || outputBypass_.wetMix() > 0.0)
             for (std::size_t channel = 0; channel < channels; ++channel)
                 for (int sample = 0; sample < count; ++sample)
                     outputs[channel][sample] = juce::jlimit(-guard, guard, outputs[channel][sample]);
-        }
 
-        applyGlobalBypass(outputs, dry, channels, static_cast<std::size_t>(count));
+        outputBypass_.process(outputs, dry, channels, static_cast<std::size_t>(count), bypassed);
         offset += count;
     }
 }
@@ -653,15 +651,6 @@ void ToneTraceProcessor::renderGeneratedTone(float* const* output,
         continuousParameters_[tonetrace::product::kConfidenceToneVolumeIndex]->get());
     generatedTone_.render(output, channels, count, sampleRate, linearGain);
     if (!generatedTone_.active()) activeToneIsNavigation_ = false;
-}
-
-void ToneTraceProcessor::applyGlobalBypass(float* const* wet,
-                                           const float* const* dry,
-                                           std::size_t channels,
-                                           std::size_t count) noexcept
-{
-    outputBypass_.process(wet, dry, channels, count,
-                          toggleParameters_[tonetrace::product::kBypassIndex]->get());
 }
 
 void ToneTraceProcessor::executePendingAudioCommand() noexcept
@@ -1196,6 +1185,18 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableTarget()
     return std::nullopt;
 }
 
+std::optional<tonetrace::IrRenderSettings> ToneTraceProcessor::manualImpulseSettings() const
+{
+    const int rate = correctionController_.sampleRate();
+    if (rate <= 0) return std::nullopt;
+    auto render = graphRenderSettings();
+    render.sampleRate = rate;
+    if (!tonetrace::hasManualCorrection(render)) return std::nullopt;
+    if (!(render.rangeLowHz < render.rangeHighHz))
+        throw std::runtime_error("Correction Range Low must be below Correction Range High.");
+    return render;
+}
+
 std::optional<tonetrace::AudioBuffer> ToneTraceProcessor::exportableImpulseResponse() const
 {
     const int rate = correctionController_.sampleRate();
@@ -1212,19 +1213,10 @@ std::optional<tonetrace::AudioBuffer> ToneTraceProcessor::exportableImpulseRespo
         return audio;
     }
 
-    tonetrace::IrRenderSettings render;
-    render.sampleRate = rate;
-    render.correctionStrength = continuousValue(tonetrace::product::kCorrectionStrengthIndex);
-    render.correctionSharpness = continuousValue(tonetrace::product::kCorrectionSharpnessIndex);
-    render.correctionGainDb = continuousValue(tonetrace::product::kCorrectionGainIndex);
-    render.rangeLowHz = continuousValue(tonetrace::product::kCorrectionRangeLowIndex);
-    render.rangeHighHz = continuousValue(tonetrace::product::kCorrectionRangeHighIndex);
-    {
-        const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        render.manualGains = manualGains_;
-    }
-    if (!tonetrace::hasManualCorrection(render)) return std::nullopt;
-    audio.channels = { tonetrace::renderManualCorrectionIr(render) };
+    const auto render = manualImpulseSettings();
+    if (!render) return std::nullopt;
+    audio.sampleRate = render->sampleRate;
+    audio.channels = { tonetrace::renderManualCorrectionIr(*render) };
     return audio;
 }
 

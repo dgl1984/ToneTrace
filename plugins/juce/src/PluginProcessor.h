@@ -142,6 +142,7 @@ public:
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableReference() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableTarget() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> preMatchTargetCaptureCopy() const;
+    [[nodiscard]] std::optional<tonetrace::IrRenderSettings> manualImpulseSettings() const;
     [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse() const;
     // The learned correction, on request with everything the user changed about it.
     [[nodiscard]] std::optional<tonetrace::jucebridge::ModelFile> exportableModel(bool withEdits) const;
@@ -209,8 +210,6 @@ private:
     void startConfidenceTone(int oldLevel, int newLevel) noexcept;
     void renderGeneratedTone(float* const* output, std::size_t channels,
                                 std::size_t count) noexcept;
-    void applyGlobalBypass(float* const* wet, const float* const* dry,
-                           std::size_t channels, std::size_t count) noexcept;
     void resetPublishedCaptureStateForCommand(tonetrace::capture::WorkflowPhase phase,
                                                tonetrace::capture::Status status) noexcept;
     void resetWorkflowToReadyForStateLoad();

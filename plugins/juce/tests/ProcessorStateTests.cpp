@@ -5,6 +5,8 @@
 #include "correction/ToneTraceCurveReport.h"
 
 #include <cmath>
+#include <algorithm>
+#include <stdexcept>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -1287,9 +1289,54 @@ void testSoloLifetimeAndReading()
     b.releaseResources();
 }
 
+static void testGuardDuringBypassAndManualExport()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 64);
+    require(!processor.manualImpulseSettings(), "Flat manual EQ should not offer IR export");
+    processor.setContinuousFromUi(kCorrectionGainIndex, 12.0);
+    processor.setContinuousFromUi(kEmergencyClipGuardIndex, 0.0);
+    juce::AudioBuffer<float> audio(2, 64);
+    juce::MidiBuffer midi;
+    auto process = [&] {
+        for (int i = 0; i < 64; ++i)
+        {
+            audio.setSample(0, i, 0.5f);
+            audio.setSample(1, i, -1.25f);
+        }
+        processor.processBlock(audio, midi);
+    };
+    for (int i = 0; i < 20; ++i) process();
+    require(near(audio.getSample(0, 63), 1.0, 1e-5), "Guard did not engage");
+    processor.setToggleFromUi(kBypassIndex, true);
+    for (int block = 0; block < 9; ++block)
+    {
+        process();
+        for (int i = 0; i < 64; ++i)
+        {
+            const double wet = std::max(0.0, 1.0 - (block * 64 + i + 1) / 480.0);
+            require(near(audio.getSample(0, i), 0.5 + 0.5 * wet, 1e-5)
+                    && near(audio.getSample(1, i), -1.25 + 0.25 * wet, 1e-5),
+                    "Bypass must fade guarded wet to untouched dry");
+        }
+    }
+
+    processor.setContinuousFromUi(kCorrectionRangeLowIndex, 1000);
+    processor.setContinuousFromUi(kCorrectionRangeHighIndex, 500);
+    bool rejected = false;
+    try { (void) processor.manualImpulseSettings(); }
+    catch (const std::runtime_error&) { rejected = true; }
+    require(rejected, "Inverted manual range passed export preflight");
+    processor.setContinuousFromUi(kCorrectionRangeHighIndex, 10000);
+    require(processor.manualImpulseSettings().has_value()
+            && processor.exportableImpulseResponse().has_value(), "Valid gain-only IR export failed");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testGuardDuringBypassAndManualExport();
     testManualModelRoundTrip();
     testSoloLifetimeAndReading();
     testModelExportWithEdits();
