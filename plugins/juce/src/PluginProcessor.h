@@ -142,7 +142,8 @@ public:
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableReference() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableTarget() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> preMatchTargetCaptureCopy() const;
-    [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse() const;
+    [[nodiscard]] juce::String manualImpulseExportError() const;
+    [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse(juce::String* error = nullptr) const;
     // The learned correction, on request with everything the user changed about it.
     [[nodiscard]] std::optional<tonetrace::jucebridge::ModelFile> exportableModel(bool withEdits) const;
     // Whether the two differ, so that the user has to choose.

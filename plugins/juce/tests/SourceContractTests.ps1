@@ -307,7 +307,12 @@ Require-Text $editor 'NativeMessageBox::showOkCancelBox' 'Manual-only IR export 
 Require-Text $editor 'Reset Tone Trace EQ?' 'Reset confirmation must retain the released product title.'
 Require-Text $editor 'manual band edits, Correction Gain, and current capture state.' 'Reset confirmation must disclose every released destructive reset effect.'
 Require-Text $editor 'No learned match is available. Export the impulse response of the manually created curve?' 'Manual-only IR warning title must contain the complete decision.'
-Require-Text $editor 'No matching curve is available to export yet.' 'Flat unmatched IR export must retain the no-curve error.'
+Require-Text $editor 'processor_.manualImpulseExportError()' 'Manual IR availability must be checked before opening the confirmation.'
+$irStart = $editor.IndexOf('void ToneTraceEditor::chooseImpulse(')
+$irEnd = $editor.IndexOf('void ToneTraceEditor::chooseExportAfterConfirmation(')
+if ($irStart -lt 0 -or $irEnd -le $irStart) { throw 'Cannot locate manual IR confirmation.' }
+Reject-Text ($editor.Substring($irStart, $irEnd - $irStart)) 'exportableImpulseResponse(' 'IR confirmation must not render the impulse response.'
+Require-Text $processor 'No matching curve is available to export yet.' 'Flat unmatched IR export must retain the no-curve error.'
 
 
 # Released capture semantics remain frozen from human-passed Slice 02.

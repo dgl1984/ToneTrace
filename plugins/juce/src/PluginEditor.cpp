@@ -1711,9 +1711,17 @@ void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
         // Released Tone Trace allows a manual-only IR, but requires an explicit
         // accessible OK/Cancel decision. A flat unmatched instance remains an
         // error and never opens a save chooser.
-        if (!processor_.exportableImpulseResponse().has_value())
+        try
         {
-            announceTransferResult("No matching curve is available to export yet.", true);
+            if (const auto error = processor_.manualImpulseExportError(); error.isNotEmpty())
+            {
+                announceTransferResult(error, true);
+                return;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            announceTransferResult("Export failed: " + juce::String::fromUTF8(e.what()), true);
             return;
         }
 
@@ -1762,8 +1770,14 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
             {
                 if (kind == 0)
                 {
-                    auto audio = safe->processor_.exportableImpulseResponse();
-                    if (!audio.has_value()) throw std::runtime_error("No correction curve is available to export yet.");
+                    juce::String error;
+                    auto audio = safe->processor_.exportableImpulseResponse(&error);
+                    if (!audio.has_value())
+                    {
+                        safe->fileChooser_.reset();
+                        safe->announceTransferResult(error.isNotEmpty() ? error : "No correction curve is available to export yet.", true);
+                        return;
+                    }
                     if (range.active())
                     {
                         for (auto& channel : audio->channels)

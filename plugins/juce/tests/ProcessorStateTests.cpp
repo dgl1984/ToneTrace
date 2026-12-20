@@ -793,6 +793,71 @@ void testRestoredEditorControls()
 }
 }
 
+void testGuardDuringBypass()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 128);
+    processor.setToggleFromUi(kToneNotificationsIndex, false);
+    processor.setContinuousFromUi(kCorrectionGainIndex, 12.0);
+    processor.setContinuousFromUi(kEmergencyClipGuardIndex, 0.0);
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> block(2, 512);
+    const auto process = [&](float input)
+    {
+        for (int ch = 0; ch < 2; ++ch)
+            std::fill_n(block.getWritePointer(ch), block.getNumSamples(), ch ? -input : input);
+        processor.processBlock(block, midi);
+    };
+    for (int i = 0; i < 5; ++i) process(0.5f);
+    require(near(block.getSample(0, 511), 1.0, 1e-6), "guard did not settle");
+    for (bool bypass : { true, false })
+    {
+        processor.setToggleFromUi(kBypassIndex, bypass);
+        process(0.5f);
+        std::cout << "Bypass " << bypass << " first sample " << block.getSample(0, 0) << std::endl;
+        for (int i = 0; i < block.getNumSamples(); ++i)
+        {
+            const double fade = std::min(1.0, (i + 1) / 480.0);
+            const double expected = bypass ? 1.0 - 0.5 * fade : 0.5 + 0.5 * fade;
+            require(near(block.getSample(0, i), expected, 1e-6)
+                    && near(block.getSample(1, i), -expected, 1e-6),
+                    "bypass crossfade must mix guarded wet with untouched dry");
+        }
+    }
+    processor.setContinuousFromUi(kEmergencyClipGuardIndex, -12.0);
+    processor.setToggleFromUi(kBypassIndex, true);
+    process(0.5f);
+    require(block.getSample(0, 511) == 0.5f && block.getSample(1, 511) == -0.5f,
+            "guard clipped fully bypassed input");
+}
+
+void testManualImpulseRange()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 128);
+    ToneTraceEditor editor(processor);
+    require(editor.keyPressed(juce::KeyPress('I')) && editor.snapshotReadout().contains("No matching curve"),
+            "flat manual export should report no curve");
+    processor.setContinuousFromUi(kCorrectionGainIndex, 1.0);
+    processor.setContinuousFromUi(kCorrectionRangeLowIndex, 1000.0);
+    for (double high : { 500.0, 1000.0 })
+    {
+        processor.setContinuousFromUi(kCorrectionRangeHighIndex, high);
+        require(editor.keyPressed(juce::KeyPress('I')), "IR shortcut not handled");
+        juce::String error;
+        require(!processor.exportableImpulseResponse(&error) && error == editor.snapshotReadout(),
+                "final render did not reject the invalid range with the same diagnostic");
+        require(editor.snapshotReadout().contains("Correction Range High")
+                && editor.snapshotReadout().contains("Correction Range Low"),
+                "invalid manual range must explain how to fix the export");
+    }
+    processor.setContinuousFromUi(kCorrectionRangeHighIndex, 5000.0);
+    require(processor.manualImpulseExportError().isEmpty(), "valid manual export blocked");
+    require(processor.exportableImpulseResponse().has_value(), "valid manual IR failed after range repair");
+}
+
 void testAuditRegressions()
 {
     using namespace tonetrace::product;
@@ -1456,6 +1521,8 @@ int main()
     testReferenceReportAtCaptureFull(false);
     testReferenceReportAtCaptureFull();
     testRestoredEditorControls();
+    testManualImpulseRange();
+    testGuardDuringBypass();
     testAuditRegressions();
     testRestoreExceptionRecovery();
     testRevisionRefresh();
