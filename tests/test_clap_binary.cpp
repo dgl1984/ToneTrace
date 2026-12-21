@@ -162,7 +162,8 @@ int main(int argc, char** argv) {
             require(params != nullptr && state != nullptr, "params or state extension missing");
 
             const auto paramCount = params->count(instance.p);
-            require(paramCount > 0, "no parameters advertised");
+            require(paramCount == 20, "unexpected parameter count");
+            constexpr clap_id ids[] = {160,120,130,140,150,190,180,270,250,110,170,240,260,100,230,195,200,210,220,280};
 
             clap_id gainId = CLAP_INVALID_ID;
             clap_id strengthId = CLAP_INVALID_ID;
@@ -171,6 +172,12 @@ int main(int argc, char** argv) {
             for (uint32_t i = 0; i < paramCount; ++i) {
                 clap_param_info_t info {};
                 require(params->get_info(instance.p, i, &info), "param info failed");
+                require(info.id == ids[i], "CLAP parameter ID/order changed");
+                const bool automatable = (i < 13 && i != 2 && i != 9) || i == 19;
+                require(bool(info.flags & CLAP_PARAM_IS_AUTOMATABLE) == automatable, "CLAP automation flag changed");
+                if (info.id == 280)
+                    require(info.min_value == 0 && info.max_value == 1 && info.default_value == 1
+                            && (info.flags & CLAP_PARAM_IS_STEPPED), "invalid guard enable parameter");
                 if (std::strcmp(info.name, "Correction Gain") == 0) gainId = info.id;
                 if (std::strcmp(info.name, "Correction Strength") == 0) strengthId = info.id;
                 if (std::strcmp(info.name, "Bypass") == 0) bypassId = info.id;
@@ -186,6 +193,7 @@ int main(int argc, char** argv) {
             require(bypassId != CLAP_INVALID_ID, "Bypass parameter missing");
 
             if (pass == 0) {
+                parameter(instance, params, 280, 0.0);
                 parameter(instance, params, gainId, 3.0);
                 parameter(instance, params, strengthId, 0.5);
                 parameter(instance, params, bypassId, 1.0);
@@ -195,6 +203,7 @@ int main(int argc, char** argv) {
                 saved.position = 0; clap_istream_t input {&saved, readState};
                 require(state->load(instance.p, &input), "state load failed");
                 double val = 0.0;
+                require(params->get_value(instance.p, 280, &val) && val == 0.0, "CLAP guard off lost on restore");
                 require(params->get_value(instance.p, gainId, &val) && std::abs(val - 3.0) < 0.05, "state restore gain mismatch");
                 require(params->get_value(instance.p, strengthId, &val) && std::abs(val - 0.5) < 0.05, "state restore strength mismatch");
                 require(params->get_value(instance.p, bypassId, &val) && std::abs(val - 1.0) < 0.05, "state restore bypass mismatch");

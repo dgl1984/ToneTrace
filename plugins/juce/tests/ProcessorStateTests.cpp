@@ -245,6 +245,73 @@ tonetrace::CorrectionModel narrowModel(double lowHz, double midHz, double highHz
     return model;
 }
 
+void testMatchDetail()
+{
+    using namespace tonetrace::product;
+    for (const auto depth : { 0.35, 9.0 })
+    for (int mode = 0; mode < 5; ++mode)
+    {
+        ToneTraceProcessor processor;
+        processor.prepareToPlay(48000, 256);
+        processor.setToggleFromUi(kToneNotificationsIndex, false);
+        processor.setMatchModeFromUi(mode);
+        auto target = makeSpectrum(20, 1000, 20000, -20, -20, -20);
+        target.points.clear();
+        auto reference = target;
+        for (int i = 0; i <= 480; ++i)
+        {
+            const double hz = 20 * std::pow(1000.0, i / 480.0);
+            const double x = std::log2(hz / 1700);
+            const double db = depth * (std::exp(-16 * x * x) - 0.8 * std::tanh(x / 2));
+            target.points.push_back({hz, -20.0, 0.99, 0.0});
+            reference.points.push_back({hz, -20.0 + db, 0.99, 0.0});
+        }
+        require(processor.importReference(reference).ok && processor.importTarget(target).ok,
+                "detail fixture failed import");
+        for (int i = 0; i < 1000 && processor.analysisBusy(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const auto profile = processor.profileSnapshotCopy();
+        require(profile && !processor.analysisBusy(), "detail match was not committed");
+        auto settings = profile->matchSettings;
+        settings.maximumCorrectionDb = 60.0;
+        const auto expected = tonetrace::MatchEngine{}.match(reference, target, settings);
+        const auto& nodes = profile->uncappedModel.nodes;
+        require(nodes.size() == expected.nodes.size() && !nodes.empty(), "detail grid changed");
+        double peak = 0;
+        for (std::size_t i = 0; i < nodes.size(); ++i)
+        {
+            require(nodes[i].frequencyHz == expected.nodes[i].frequencyHz
+                    && nodes[i].gainDb == expected.nodes[i].gainDb, "detail differs from canonical engine");
+            peak = std::max(peak, std::abs(nodes[i].gainDb));
+        }
+        require(peak > depth * 0.2, "fixture yielded a trivial match");
+        const auto ir = processor.exportableImpulseResponse();
+        require(ir && ir->frames() > 0, "missing matched IR");
+        processor.setToggleFromUi(kGuardEnabledIndex, false);
+        const auto ungated = processor.exportableImpulseResponse();
+        require(ungated && ir->channels == ungated->channels, "guard changed matched IR");
+        processor.setToggleFromUi(kGuardEnabledIndex, true);
+        juce::MemoryBlock samples;
+        auto append = [&samples](const auto& value) { samples.append(&value, sizeof(value)); };
+        for (const auto& node : nodes) { append(node.frequencyHz); append(node.gainDb); }
+        for (const auto value : ir->channels[0]) append(value);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block(2, 256);
+        for (int b = 0; b < 80; ++b)
+        {
+            block.clear();
+            if (b == 20) block.setSample(0, 0, 0.125f);
+            processor.processBlock(block, midi);
+            if (b >= 20) samples.append(block.getReadPointer(0), 256 * sizeof(float));
+        }
+        const auto directory = juce::SystemStats::getEnvironmentVariable("TONETRACE_MATCH_RESULTS", {});
+        if (directory.isNotEmpty())
+            require(juce::File(directory).getChildFile(juce::String(mode) + "-" + juce::String(depth, 2) + ".bin")
+                    .replaceWithData(samples.getData(), samples.getSize()), "failed to write match comparison");
+        std::cout << "Match mode " << mode << ", depth " << depth << ", peak " << peak << " dB\n";
+    }
+}
+
 void testImportedReferenceWithLiveTarget()
 {
     ToneTraceProcessor processor;
@@ -941,6 +1008,39 @@ void testGuardDuringBypass()
                     "bypass crossfade must mix guarded wet with untouched dry");
         }
     }
+    auto& enable = processor.toggleParameter(kGuardEnabledIndex);
+    require(enable.get() && enable.isAutomatable() && enable.getParameterIndex() == 19,
+            "new guard must be enabled and appended");
+    enable.setValueNotifyingHost(0.0f);
+    const double unguarded = 0.5 * juce::Decibels::decibelsToGain(12.0f);
+    for (bool bypass : { true, false })
+    {
+        processor.setToggleFromUi(kBypassIndex, bypass);
+        process(0.5f);
+        for (int i = 0; i < 512; ++i)
+        {
+            const double t = std::min(1.0, (i + 1) / 480.0);
+            const double expected = 0.5 + (unguarded - 0.5) * (bypass ? 1.0 - t : t);
+            require(near(block.getSample(0, i), expected, 2e-6)
+                    && near(block.getSample(1, i), -expected, 2e-6), "disabled guard affected wet/dry fade");
+        }
+    }
+    processor.setContinuousFromUi(kEmergencyClipGuardIndex, 20.0);
+    process(4.0f);
+    require(block.getSample(0, 511) > 10.0f, "guard off still clamps at +20 dBFS");
+    juce::MemoryBlock saved;
+    processor.getStateInformation(saved);
+    enable.setValueNotifyingHost(1.0f);
+    process(4.0f);
+    require(near(block.getSample(0, 511), 10.0), "+20 ceiling treated as Off");
+    require(processor.restoreState(saved.getData(), static_cast<int>(saved.getSize())) && !enable.get(),
+            "host state did not restore guard off");
+    auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+    require(xml != nullptr, "missing host XML");
+    xml->removeAttribute("emergencyClipGuardEnabled");
+    juce::AudioProcessor::copyXmlToBinary(*xml, saved);
+    require(processor.restoreState(saved.getData(), static_cast<int>(saved.getSize())) && enable.get(),
+            "legacy state missing guard enable must default to on");
     processor.setContinuousFromUi(kEmergencyClipGuardIndex, -12.0);
     processor.setToggleFromUi(kBypassIndex, true);
     process(0.5f);
@@ -1471,6 +1571,7 @@ void testSoloLifetimeAndReading()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testMatchDetail();
     testManualModelRoundTrip();
     testSoloLifetimeAndReading();
     testModelExportWithEdits();

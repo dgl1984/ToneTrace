@@ -21,12 +21,12 @@ int main()
 {
     using namespace tonetrace::product;
 
-    require(kReleasedParameters.size() == 19, "released parameter count");
+    require(kReleasedParameters.size() == 20, "released parameter count");
     require(releasedCatalogValid(), "released catalog structural validation");
 
     // Shared by macOS AU/VST3/CLAP and Windows: host automation flags also
     // control access through REAPER/OSARA. Keep safe correction edits exposed.
-    for (const int id : { 120, 140, 150, 160, 170, 180, 190, 240, 250, 260, 270 })
+    for (const int id : { 120, 140, 150, 160, 170, 180, 190, 240, 250, 260, 270, 280 })
         require(supportsHostAutomation(*findReleasedParameterById(id)),
                 "Safe control lost host automation/accessibility exposure");
     for (const int id : { 100, 110, 130, 195, 200, 210, 220, 230 })
@@ -51,7 +51,7 @@ int main()
     require(findReleasedParameterById(220)->readOnly, "Capture Time read-only");
 
     require(kImplementedContinuousControls.size() == 9, "full released correction control count");
-    require(kImplementedToggleControls.size() == 3, "full released toggle count");
+    require(kImplementedToggleControls.size() == 4, "full released toggle count");
     require(kImplementedContinuousControls[kMaximumCorrectionIndex].parameter == findReleasedParameterById(160), "Maximum Correction mapping");
     require(kImplementedContinuousControls[kCorrectionStrengthIndex].parameter == findReleasedParameterById(120), "Correction Strength mapping");
     require(kImplementedContinuousControls[kCorrectionResolutionIndex].parameter == findReleasedParameterById(130), "Correction Resolution mapping");

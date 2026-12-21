@@ -147,7 +147,7 @@ ToneTraceProcessor::ToneTraceProcessor()
     addParameter(matchMode_);
     stateParameters_.push_back({ juce::Identifier(kImplementedMatchMode.parameter->key), matchMode_ });
 
-    for (std::size_t index = 0; index < kImplementedToggleControls.size(); ++index)
+    const auto addToggle = [this](std::size_t index)
     {
         const auto* spec = kImplementedToggleControls[index];
         auto* parameter = new juce::AudioParameterBool(
@@ -158,7 +158,9 @@ ToneTraceProcessor::ToneTraceProcessor()
         addParameter(parameter);
         toggleParameters_[index] = parameter;
         stateParameters_.push_back({ juce::Identifier(spec->key), parameter });
-    }
+    };
+    for (std::size_t index = 0; index < kGuardEnabledIndex; ++index)
+        addToggle(index);
 
     const auto& workflowSpec = released(100);
     auto workflowAttributes = juce::AudioParameterFloatAttributes()
@@ -237,6 +239,8 @@ ToneTraceProcessor::ToneTraceProcessor()
     captureTimeParameter_ = makeTelemetry(released(220), 0.001F,
         [](float value, int) { return formatCompact(value, 3, "s accepted audio"); });
 
+    // Preserve all 19 existing host indices, including workflow and telemetry.
+    addToggle(kGuardEnabledIndex);
     activeCaptureMode_.store(matchModeIndex(), std::memory_order_release);
     lockedMatchModeIndex_.store(matchModeIndex(), std::memory_order_release);
     synchronizeObservedControlState();
@@ -507,11 +511,14 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         // The wet signal remains audible during the bypass fade. Limit it
         // before mixing, leaving the original dry signal untouched.
-        const float guard = juce::Decibels::decibelsToGain(
-            continuousParameters_[tonetrace::product::kEmergencyClipGuardIndex]->get());
-        for (std::size_t channel = 0; channel < channels; ++channel)
-            for (int sample = 0; sample < count; ++sample)
-                outputs[channel][sample] = juce::jlimit(-guard, guard, outputs[channel][sample]);
+        if (toggleValue(tonetrace::product::kGuardEnabledIndex))
+        {
+            const float guard = juce::Decibels::decibelsToGain(
+                continuousParameters_[tonetrace::product::kEmergencyClipGuardIndex]->get());
+            for (std::size_t channel = 0; channel < channels; ++channel)
+                for (int sample = 0; sample < count; ++sample)
+                    outputs[channel][sample] = juce::jlimit(-guard, guard, outputs[channel][sample]);
+        }
 
         applyGlobalBypass(outputs, dry, channels, static_cast<std::size_t>(count));
         offset += count;
@@ -2512,7 +2519,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     {
         if (!state.hasProperty(record.key))
         {
-            if (schema != 3) return false;
+            if (schema != 3 && record.parameter != toggleParameters_[tonetrace::product::kGuardEnabledIndex]) return false;
             restored.push_back(record.parameter->getDefaultValue());
             continue;
         }

@@ -11,10 +11,8 @@ ToneTraceParameterSlider::ToneTraceParameterSlider(
     setTitle(parameter.name);
     setDescription(parameter.description);
 
-    auto stepSpec = spec_;
-    stepSpec.showPlus = false;
-    const auto arrowStep = juce::String::fromUTF8(formatContinuous(stepSpec, spec_.keyboardStep, true).c_str());
-    const auto pageStep = juce::String::fromUTF8(formatContinuous(stepSpec, spec_.pageStep, true).c_str());
+    const auto arrowStep = juce::String::fromUTF8(formatStep(spec_, spec_.keyboardStep).c_str());
+    const auto pageStep = juce::String::fromUTF8(formatStep(spec_, spec_.pageStep).c_str());
     const auto help = juce::String("Arrow keys change ") + parameter.name + " by " + arrowStep
         + ". Page Up and Page Down change it by " + pageStep
         + ". Home selects the minimum and End selects the maximum. Enter opens exact value entry. T or F2 toggles Trace Curve. Mouse behavior uses JUCE's standard slider path.";
@@ -43,7 +41,7 @@ ToneTraceParameterSlider::ToneTraceParameterSlider(
 bool ToneTraceParameterSlider::keyPressed(const juce::KeyPress& key)
 {
     const auto mods = key.getModifiers();
-    if (mods.isCtrlDown() && mods.isAltDown()) return false; // VoiceOver navigation
+    if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
     const auto code = key.getKeyCode();
     if (code == juce::KeyPress::returnKey)
     {

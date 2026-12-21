@@ -25,6 +25,22 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     using namespace tonetrace::product;
 
+    const char* arrows[] = { "1.0 dB", "0.01 x", "1 band", "10.0 Hz", "10.0 Hz", "0.01", "0.1 dB", "0.1 dB", "1.0 dB" };
+    const char* pagesHelp[] = { "6.0 dB", "0.1 x", "10 bands", "100.0 Hz", "100.0 Hz", "0.1", "1.0 dB", "1.0 dB", "6.0 dB" };
+    for (std::size_t i = 0; i < kImplementedContinuousControls.size(); ++i)
+    {
+        const auto& control = kImplementedContinuousControls[i];
+        ToneTraceParameterSlider item(control);
+        const auto help = item.getHelpText();
+        if (!help.contains(" by " + juce::String(arrows[i]) + ". Page")
+            || !help.contains(" by " + juce::String(pagesHelp[i]) + ". Home")) return fail("wrong step help");
+        for (auto mod : { juce::ModifierKeys::ctrlModifier, juce::ModifierKeys::altModifier, juce::ModifierKeys::commandModifier })
+            if (item.keyPressed(juce::KeyPress(juce::KeyPress::upKey, mod, 0))) return fail("modified key consumed");
+        double value = 0;
+        for (double point : { control.parameter->minimum, control.parameter->maximum, control.parameter->defaultValue })
+            if (!item.parseExactText(item.formatValue(point, true), value) || !near(point, value))
+                return fail("unit value failed exact round trip");
+    }
     ToneTraceParameterSlider slider(kImplementedContinuousControls[0]);
     const auto& spec = kImplementedContinuousControls[0];
     slider.setFromHost(spec.parameter->defaultValue);

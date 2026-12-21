@@ -54,6 +54,7 @@ struct ReleasedParameterSpec
         case 250: // notification level
         case 260: // bypass
         case 270: // output clip guard
+        case 280: // guard enable
             return true;
         default:
             return false;
@@ -63,7 +64,7 @@ struct ReleasedParameterSpec
 // Authoritative Tone Trace 1.0.5 host contract, commit
 // 24462d9d80d9df23048f528bd81e8d8573397724. Numeric identifiers are retained
 // as product identities even though JUCE owns the VST3 wrapper's native IDs.
-inline constexpr std::array<ReleasedParameterSpec, 19> kReleasedParameters {{
+inline constexpr std::array<ReleasedParameterSpec, 20> kReleasedParameters {{
     { "workflowStep", 100, "Workflow Step", "Persistent workflow command selector, including protected Reset commands.", "", 0.0, 7.0, 0.0, true, false, true, ParameterKind::Workflow },
     { "status", 230, "Status", "Read-only workflow and error status.", "", 0.0, 30.0, 0.0, true, true, true, ParameterKind::Telemetry },
     { "lastCommand", 195, "Last Command", "Read-only record of the most recently accepted workflow command.", "", 0.0, 7.0, 0.0, true, true, true, ParameterKind::Telemetry },
@@ -76,13 +77,14 @@ inline constexpr std::array<ReleasedParameterSpec, 19> kReleasedParameters {{
     { "correctionRangeHigh", 150, "Correction Range High", "Masks rendered correction above this frequency without moving or discarding stored bands.", "Hz", 20.0, 30000.0, 30000.0, true, false, false, ParameterKind::Continuous },
     { "correctionSharpness", 190, "Correction Q / Sharpness", "Controls how strongly local spectral detail stands out in the rendered correction.", "", 0.5, 1.5, 1.0, true, false, false, ParameterKind::Continuous },
     { "correctionGain", 180, "Correction Gain", "Global output trim applied separately from the learned tonal shape.", "dB", -24.0, 12.0, 0.0, true, false, false, ParameterKind::Continuous },
-    { "emergencyClipGuard", 270, "Emergency Clip Guard", "Hard last-resort plug-in output ceiling; it is not included in exported impulse responses.", "dB", -12.0, 20.0, 6.0, true, false, false, ParameterKind::Continuous },
+    { "emergencyClipGuard", 270, "Emergency Clip Guard Ceiling", "Absolute wet output ceiling in dBFS when the guard is enabled. Excluded from impulse responses.", "dBFS", -12.0, 20.0, 6.0, true, false, false, ParameterKind::Continuous },
     { "confidenceToneVolume", 250, "Confidence Tone Volume", "Controls notification and trace-tone level; the released host text treats -60 dB as Off.", "dB", -60.0, -12.0, -12.0, true, false, false, ParameterKind::Continuous },
     { "captureConfidence", 200, "Capture Confidence", "Read-only reliability indicator for accepted capture material.", "", 0.0, 1.0, 0.0, true, true, false, ParameterKind::Telemetry },
     { "curveDrift", 210, "Curve Drift", "Read-only indicator of how much the running spectral estimate is still changing.", "dB", 0.0, 60.0, 60.0, true, true, false, ParameterKind::Telemetry },
     { "captureTime", 220, "Capture Time", "Read-only accepted-audio capture time, not transport wall-clock time.", "s", 0.0, 3600.0, 0.0, true, true, false, ParameterKind::Telemetry },
     { "toneNotifications", 240, "Tone Notifications", "Enables confidence, workflow warning, page-sweep, and trace navigation tones where applicable.", "", 0.0, 1.0, 1.0, true, false, true, ParameterKind::Toggle },
     { "bypass", 260, "Bypass", "Crossfades Tone Trace to dry input and suppresses correction, generated tones, and clip guard on output.", "", 0.0, 1.0, 0.0, true, false, true, ParameterKind::Toggle },
+    { "emergencyClipGuardEnabled", 280, "Enable Emergency Clip Guard", "Limit the wet output to the Emergency Clip Guard Ceiling.", "", 0.0, 1.0, 1.0, true, false, true, ParameterKind::Toggle },
 }};
 
 inline constexpr std::array<const char*, 5> kMatchModeChoices {{
@@ -170,14 +172,16 @@ inline constexpr std::size_t kCorrectionGainIndex = 6;
 inline constexpr std::size_t kEmergencyClipGuardIndex = 7;
 inline constexpr std::size_t kConfidenceToneVolumeIndex = 8;
 
-inline constexpr std::array<const ReleasedParameterSpec*, 3> kImplementedToggleControls {{
+inline constexpr std::array<const ReleasedParameterSpec*, 4> kImplementedToggleControls {{
     findReleasedParameterById(170),
     findReleasedParameterById(240),
     findReleasedParameterById(260),
+    findReleasedParameterById(280),
 }};
 inline constexpr std::size_t kFullCorrectionRangeIndex = 0;
 inline constexpr std::size_t kToneNotificationsIndex = 1;
 inline constexpr std::size_t kBypassIndex = 2;
+inline constexpr std::size_t kGuardEnabledIndex = 3;
 
 inline constexpr ChoiceControlSpec kImplementedMatchMode {
     findReleasedParameterById(110), kMatchModeChoices, 1
@@ -241,13 +245,11 @@ inline std::string trimCopy(std::string_view input)
     return std::string(input.substr(first, last - first + 1));
 }
 
-inline std::string formatContinuous(const ContinuousControlSpec& control,
+inline std::string formatNumber(const ContinuousControlSpec& control,
                                     double value,
                                     bool includeUnit = true)
 {
     const auto& spec = *control.parameter;
-    value = canonicalise(control, value);
-    if (spec.releasedNumericId == 250 && value <= -59.5) return "Off";
     char digits[96] {};
 #if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 130300
     const int written = std::snprintf(digits, sizeof(digits), "%.*f", control.decimalPlaces, value);
@@ -271,6 +273,21 @@ inline std::string formatContinuous(const ContinuousControlSpec& control,
     return text;
 }
 
+inline std::string formatContinuous(const ContinuousControlSpec& control, double value, bool includeUnit = true)
+{
+    value = canonicalise(control, value);
+    if (control.parameter->releasedNumericId == 250 && value <= -59.5) return "Off";
+    return formatNumber(control, value, includeUnit);
+}
+
+inline std::string formatStep(ContinuousControlSpec control, double delta)
+{
+    control.showPlus = false;
+    if (control.parameter->releasedNumericId == 130 && delta == 1.0) return "1 band";
+    if (control.parameter->releasedNumericId == 270) return formatNumber(control, delta, false) + " dB";
+    return formatNumber(control, delta);
+}
+
 inline bool parseContinuous(const ContinuousControlSpec& control,
                             std::string_view input,
                             double& value)
@@ -288,7 +305,9 @@ inline bool parseContinuous(const ContinuousControlSpec& control,
         return true;
     }
     const std::string_view unit = spec.unit != nullptr ? std::string_view(spec.unit) : std::string_view{};
-    if (!unit.empty() && endsWithIgnoreCase(copy, unit))
+    if (spec.releasedNumericId == 270 && endsWithIgnoreCase(copy, "dB"))
+        copy = trimCopy(copy.substr(0, copy.size() - 2));
+    else if (!unit.empty() && endsWithIgnoreCase(copy, unit))
     {
         copy.resize(copy.size() - unit.size());
         copy = trimCopy(copy);
