@@ -45,8 +45,8 @@ void ToneTraceGraphSurface::mouseMove(const juce::MouseEvent& event)
     repaint();
 }
 
-void ToneTraceGraphSurface::mouseExit(const juce::MouseEvent&) { setTraceFrequency(0.0); }
-void ToneTraceGraphSurface::setTraceFrequency(double hz) { cursorHz_ = hz; repaint(); }
+void ToneTraceGraphSurface::mouseExit(const juce::MouseEvent&) { cursorHz_ = 0.0; repaint(); }
+void ToneTraceGraphSurface::setTraceFrequency(double hz) { traceHz_ = hz; repaint(); }
 void ToneTraceGraphSurface::resized() { rebuildPaths(); }
 
 void ToneTraceGraphSurface::updateFromState(const tonetrace::ProfileSnapshot* snapshot,
@@ -167,9 +167,10 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
     const float dashes[] {4, 3};
     g.fillPath(dashedTargetPath_);
     g.setColour(colour::accentStrong); g.strokePath(correctionPath_, juce::PathStrokeType(2.2f));
-    if (cursorHz_ > 0)
+    const auto marker = traceHz_ > 0.0 ? traceHz_ : cursorHz_;
+    if (marker > 0)
     {
-        const float x = xFor(cursorHz_);
+        const float x = xFor(marker);
         g.setColour(colour::focus);
         g.drawDashedLine({x, plot.getY(), x, plot.getBottom()}, dashes, 2);
     }

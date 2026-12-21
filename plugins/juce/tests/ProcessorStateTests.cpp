@@ -879,7 +879,11 @@ void testReopenBandFocus()
         editor.keyPressed(juce::KeyPress('F'));
         loop->runDispatchLoopUntil(60);
         auto& field = editor.snapshotFrequency();
-        if (!field.hasKeyboardFocus(true)) return;
+        if (!field.hasKeyboardFocus(true))
+        {
+            std::cout << "SKIP reopen, no foreground peer\n";
+            return;
+        }
         field.setText("1k");
         field.keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
         loop->runDispatchLoopUntil(100);
@@ -922,7 +926,7 @@ void testFindBandFocus()
     loop->runDispatchLoopUntil(60);
     if (!field.hasKeyboardFocus(true))
     {
-        std::cout << "Find focus unavailable without a focused native peer\n";
+        std::cout << "SKIP Find focus unavailable without a focused native peer\n";
         return;
     }
     field.setText("1k");
@@ -1217,6 +1221,218 @@ void testRevisionRefresh()
             "editor retained stale model without a parameter change");
 }
 
+void testEditorTransactions()
+{
+    using namespace tonetrace::product;
+    using Key = juce::KeyPress;
+    using Mods = juce::ModifierKeys;
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 256);
+    ToneTraceEditor editor(p);
+    editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
+    editor.setVisible(true);
+    const auto wait = [](int ms = 50) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
+    const auto key = [&](int code, int mods = 0)
+    {
+        require(editor.getPeer()->handleKeyPress(Key(code, Mods(mods), 0)), "unhandled native key");
+        wait();
+    };
+    const auto host = [&](std::size_t index, float value)
+    {
+        auto& param = p.continuousParameter(index);
+        param.setValueNotifyingHost(param.convertTo0to1(value));
+    };
+    const auto slider = [&](std::size_t i)
+    {
+        for (auto* child : editor.getChildren())
+            if (auto* s = dynamic_cast<ToneTraceParameterSlider*>(child);
+                s && s->spec().parameter == kImplementedContinuousControls[i].parameter)
+                return s;
+        require(false, "missing slider");
+        return static_cast<ToneTraceParameterSlider*>(nullptr);
+    };
+    for (int count : { 1, 30, 120 })
+    {
+        host(kCorrectionResolutionIndex, float(count));
+        wait(100);
+        for (auto [width, height] : { std::pair{720,640}, {960,780}, {1500,1000} })
+        {
+            editor.setSize(width, height);
+            int visibleBands = 0;
+            for (int page = 1; page <= editor.getSnapshotPageCount(); ++page)
+            {
+                editor.setSnapshotPage(page);
+                auto traversal = juce::KeyboardFocusTraverser().getAllComponents(&editor);
+                bool status = false;
+                for (auto* child : editor.getChildren())
+                {
+                    const auto reachable = std::find(traversal.begin(), traversal.end(), child) != traversal.end();
+                    require(!reachable || child->isVisible(), "hidden tab stop");
+                    if (child->getTitle() == "Workflow status and progress") status = reachable;
+                    if (auto* band = dynamic_cast<ToneTraceBandSlider*>(child))
+                    {
+                        require(reachable == band->isVisible(), "wrong band traversal");
+                        if (reachable) ++visibleBands;
+                    }
+                    if (auto* toggle = dynamic_cast<ToneTraceToggleControl*>(child))
+                        require(reachable == (toggle->getTitle() == "Bypass"
+                            || (page == 2 && toggle->getTitle() != "Tone Notifications")), "wrong toggle traversal");
+                    if (reachable)
+                        require(!child->getBounds().isEmpty() && editor.getLocalBounds().contains(child->getBounds()),
+                                "inaccessible control bounds");
+                }
+                require(status, "status unreachable");
+                for (std::size_t i = 0; i < kImplementedContinuousControls.size(); ++i)
+                {
+                    auto* s = slider(i);
+                    const bool expected = (page == 2 && i != kConfidenceToneVolumeIndex)
+                        || (page > 2 && i == kCorrectionResolutionIndex);
+                    require(s->isVisible() == expected, "wrong global slider visibility");
+                    if (!expected) continue;
+                    require(std::find(traversal.begin(), traversal.end(), s) != traversal.end(), "slider absent from traversal");
+                    auto* handler = s->getAccessibilityHandler();
+                    require(handler && handler->getValueInterface()
+                        && handler->getValueInterface()->getCurrentValueAsString() == s->formatValue(s->getValue(), true),
+                        "accessible numeric value lost units");
+                }
+            }
+            require(visibleBands == count, "band missing or duplicated across pages");
+        }
+    }
+
+    host(kCorrectionResolutionIndex, 30);
+    editor.setSize(960, 780);
+    wait(120);
+    editor.setSnapshotPage(2);
+    auto* gain = slider(kCorrectionGainIndex);
+    auto* ceiling = slider(kEmergencyClipGuardIndex);
+    gain->grabKeyboardFocus();
+    wait();
+    if (!gain->hasKeyboardFocus(true))
+    {
+        std::cout << "SKIP native editor transactions, no foreground peer\n";
+        return;
+    }
+    const auto draft = [&](const juce::String& value)
+    {
+        key(Key::returnKey);
+        auto* field = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent());
+        require(field && field->getTitle().contains("exact value"), "exact field not focused");
+        field->setText(value, false);
+    };
+    struct Gestures final : juce::AudioProcessorParameter::Listener
+    {
+        int starts{}, ends{}, changes{};
+        void parameterValueChanged(int, float) override { ++changes; }
+        void parameterGestureChanged(int, bool start) override { if (start) ++starts; else ++ends; }
+    } gestures;
+    auto& bypass = p.toggleParameter(kBypassIndex);
+    bypass.addListener(&gestures);
+    key('B');
+    bypass.removeListener(&gestures);
+    require(gestures.starts == 1 && gestures.ends == 1 && gestures.changes == 1 && bypass.get(), "B gesture");
+
+    draft("-3 dB");
+    key(Key::tabKey, Mods::ctrlModifier);
+    require(!gain->isVisible() && ceiling->isVisible(), "Ctrl+Tab left a draft");
+    key(Key::tabKey);
+    require(near(p.continuousValue(kCorrectionGainIndex), -3)
+            && juce::Component::getCurrentlyFocusedComponent()->getTitle() == "Enable Emergency Clip Guard",
+            "Tab did not commit and focus guard");
+    key(Key::tabKey);
+    require(ceiling->hasKeyboardFocus(true), "guard ceiling unreachable");
+    host(kEmergencyClipGuardIndex, 4);
+    wait();
+    require(near(ceiling->getValue(), 4), "host to ceiling");
+    key(Key::upKey);
+    require(p.continuousValue(kEmergencyClipGuardIndex) > 4, "ceiling keyboard to host");
+    draft("-5 dBFS");
+    key(Key::tabKey, Mods::shiftModifier);
+    require(near(p.continuousValue(kEmergencyClipGuardIndex), -5)
+            && juce::Component::getCurrentlyFocusedComponent()->getTitle() == "Enable Emergency Clip Guard",
+            "Shift+Tab did not commit");
+    gain->grabKeyboardFocus();
+    draft("8");
+    key(Key::escapeKey);
+    require(gain->hasKeyboardFocus(true) && near(gain->getValue(), -3), "Escape changed gain");
+    draft("2");
+    key(Key::returnKey);
+    require(gain->hasKeyboardFocus(true) && near(p.continuousValue(kCorrectionGainIndex), 2), "Return commit");
+
+    auto* low = slider(kCorrectionRangeLowIndex);
+    host(kCorrectionRangeHighIndex, 500);
+    require(p.correctionNotice().contains("pending"), "pending notice");
+    wait();
+    low->grabKeyboardFocus();
+    draft("500 Hz");
+    key(Key::tabKey);
+    require(low->hasKeyboardFocus(true) && near(low->getValue(), 10)
+        && near(p.continuousValue(kCorrectionRangeHighIndex), 500), "crossed pair not rejected");
+    host(kCorrectionRangeLowIndex, 600);
+    wait(100);
+    require(p.correctionNotice().contains("Not applied") && near(low->getValue(), 600), "host range error");
+    host(kCorrectionRangeHighIndex, 30000);
+    host(kCorrectionRangeLowIndex, 10);
+    for (int i = 0; i < 60 && p.correctionNotice().isNotEmpty(); ++i) wait();
+    require(p.correctionNotice().isEmpty(), "valid range did not recover");
+
+    for (bool cancel : { false, true })
+    {
+        key('O');
+        auto* window = dynamic_cast<juce::DialogWindow*>(juce::Component::getCurrentlyModalComponent());
+        require(window, "Options missing");
+        juce::Button* button = nullptr;
+        juce::TextEditor* volume = nullptr;
+        for (auto* child : window->getContentComponent()->getChildren())
+        {
+            if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getButtonText() == (cancel ? "Cancel" : "OK")) button = b;
+            if (auto* field = dynamic_cast<juce::TextEditor*>(child)) volume = field;
+        }
+        require(volume && button, "Options fields missing");
+        volume->setText(cancel ? "-48" : "-21");
+        bypass.setValueNotifyingHost(cancel ? 1.f : 0.f);
+        p.toggleParameter(kToneNotificationsIndex).setValueNotifyingHost(cancel ? 1.f : 0.f);
+        button->onClick();
+        wait(160);
+        require(bypass.get() == cancel && p.toggleValue(kToneNotificationsIndex) == cancel
+                && near(p.continuousValue(kConfidenceToneVolumeIndex), -21), "Options overwrote host or ignored Cancel");
+    }
+
+    editor.setSnapshotPage(3);
+    ToneTraceGraphSurface* graph = nullptr;
+    for (auto* child : editor.getChildren())
+    {
+        if (auto* s = dynamic_cast<ToneTraceBandSlider*>(child); s && s->bandIndex() == 2) s->grabKeyboardFocus();
+        if (auto* g = dynamic_cast<ToneTraceGraphSurface*>(child)) graph = g;
+    }
+    key('S');
+    key('T');
+    require(graph && near(graph->traceFrequency(), p.bandFrequencyHz(2))
+        && editor.snapshotReadout().contains("Band 3 of 30") && p.soloSelection().first == 2, "trace moved focus");
+    key(Key::rightKey);
+    key(Key::upKey);
+    require(near(graph->traceFrequency(), p.bandFrequencyHz(3)) && p.soloSelection().first == 3
+        && editor.snapshotReadout().contains("Band 4 of 30") && editor.snapshotReadout().contains("1.000 dB"), "trace edit stale");
+    key('L');
+    const auto locked = p.soloSelection();
+    draft("3");
+    key(Key::tabKey);
+    require(near(p.bandValueDb(3), 3) && near(graph->traceFrequency(), p.bandFrequencyHz(4))
+            && p.soloSelection() == locked, "band Tab or lock");
+    draft("7");
+    editor.setSize(720, 640);
+    wait();
+    auto* band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
+    require(band && band->bandIndex() == 4 && near(p.bandValueDb(4), 0), "resize did not cancel draft and restore focus");
+    draft("8");
+    host(kCorrectionResolutionIndex, 120);
+    wait(180);
+    band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
+    require(band && band->bandIndex() == 16 && near(graph->traceFrequency(), p.bandFrequencyHz(16)),
+            "resolution lost focus or trace");
+    std::cout << "Native editor transactions, trace, range and traversal passed\n";
+}
+
 void testConcurrentHostParameterChanges()
 {
     ToneTraceProcessor processor;
@@ -1243,7 +1459,7 @@ void testConcurrentHostParameterChanges()
         require(!juce::Component::getCurrentlyModalComponent(), "dialog did not close");
         if (focused && juce::Process::isForegroundProcess())
             require(origin->hasKeyboardFocus(true), "dialog lost original focus");
-        else std::cout << "No foreground focus for " << char(shortcut) << "; tested open/close only\\n";
+        else std::cout << "SKIP return focus for " << char(shortcut) << "; tested open/close only\\n";
     }
     std::atomic<bool> finished { false };
     std::jthread automation([&]
@@ -1571,6 +1787,7 @@ void testSoloLifetimeAndReading()
 int main()
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    testEditorTransactions();
     testMatchDetail();
     testManualModelRoundTrip();
     testSoloLifetimeAndReading();

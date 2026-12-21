@@ -145,6 +145,7 @@ private:
     juce::TextButton copyDescriptionButton_ { "Copy Curve Description" };
     int traceIndex_ = 0;
     juce::Label controlsHeading_;
+    juce::Label outputHeading_;
     ToneTraceCommandButton captureReferenceButton_;
     ToneTraceCommandButton learnTargetButton_;
     ToneTraceCommandButton correctTargetButton_;
@@ -178,6 +179,7 @@ private:
     ToneTraceParameterSlider* exactTarget_ = nullptr;
     ToneTraceBandSlider* bandExactTarget_ = nullptr;
     bool exactFinishQueued_ = false;
+    juce::String lastRenderedNotice_;
     int lastRenderedStatus_ = -1;
     int lastRenderedCommand_ = -1;
 

@@ -411,7 +411,7 @@ int main(int argc, char** argv)
 
     if (auto options = editor.createOptionsSnapshotComponent())
     {
-        const auto file = output.getChildFile("options-dialog_470x350.png");
+        const auto file = output.getChildFile("options-dialog_470x270.png");
         const auto result = renderAndWritePng(*options, file, diagnostics);
         ok = ok && result.ok;
         manifest << (result.ok ? "PASS " : "FAIL ") << file.getFileName();
@@ -423,8 +423,8 @@ int main(int argc, char** argv)
     else
     {
         ok = false;
-        manifest << "FAIL options-dialog_470x350.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
-        diagnostics << "FAIL options-dialog_470x350.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
+        manifest << "FAIL options-dialog_470x270.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
+        diagnostics << "FAIL options-dialog_470x270.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
     }
 
     output.getChildFile("SNAPSHOT_MANIFEST.txt").replaceWithText(manifest);

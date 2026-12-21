@@ -105,11 +105,11 @@ To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in 
 
 The editor has three kinds of pages:
 
-- **Capture and transfer:** Match Mode, the four workflow buttons, Status, Curve Description, Import, Export, and Options.
+- **Capture and transfer:** Match Mode, the four workflow buttons, Status, Curve Description, Import, and Export.
 - **Correction controls:** the settings used to shape and level the Correction.
 - **Bands:** individual frequency adjustments, with a Correction Resolution control on each page.
 
-The graph remains visible across pages, as does Bypass. You can operate the plug-in without using the graph. Global controls are also available in your host's generic parameter interface, including REAPER with OSARA; the editor provides the individual bands, text reports, and import/export commands.
+The graph, Bypass, Options and Workflow Status are available on every page. You can operate the plug-in without using the graph. Global controls are also available in your host's generic parameter interface, including REAPER with OSARA; the editor provides the individual bands, text reports, and import/export commands.
 
 ### Keyboard navigation
 
@@ -121,13 +121,13 @@ If all page buttons do not fit, **All pages...** opens the complete list. The pa
 
 On a global numeric slider, arrows make a small adjustment and **Page Up/Down** makes a larger one. **Home** selects the minimum and **End** the maximum. The vertical band faders use different navigation keys; see [Editing individual bands](#editing-individual-bands).
 
-Press **Enter** on a numeric slider or band to enter an exact value. Press **Enter** to apply it, **Tab** to apply and move onward, or **Escape** to cancel. Invalid values are rejected.
+Press **Enter** on a numeric slider or band to enter an exact value. Press **Enter** to apply it, **Tab** or **Shift+Tab** to apply and move forward or back, or **Escape** to cancel. Invalid entries keep the previous value and return focus to the control. Finish the entry before using Ctrl+Tab. If a resize or resolution change rearranges the band pages during entry, the draft is cancelled and focus follows the nearest band.
 
 ### Status and feedback
 
 The labeled **Status** field gives the workflow state and capture measurements. Read it when you need to know whether a capture is ready or why a command was refused. Routine updates do not automatically speak every change. Spoken announcements go through the screen reader's accessibility system.
 
-Tone notifications are enabled by default. **Options...** on Capture and transfer includes **Tone Notifications** and **Confidence Tone Volume**, along with Full Correction Range, Bypass, and Reset. You can turn the generated tones off or lower their level.
+Tone notifications are enabled by default. **Options...** contains **Tone Notifications**, **Confidence Tone Volume** and a separately confirmed Reset. OK applies only settings you edited. Cancel discards your edits and preserves host changes. You can turn the generated tones off or lower their level.
 
 ## Your first match
 
@@ -250,7 +250,9 @@ This is the first control to try when the broad tonal direction is useful but th
 
 ### Correction Range Low / High
 
-Restricts where the Correction is rendered. Capture still analyzes the supported full range, so you can narrow or reopen either end later without recapturing or running Correct Target again.
+Low must be below High. The editor rejects crossed limits. If host automation crosses them, both requested values remain visible and the last valid correction stays audible. Check Workflow Status for invalid or pending changes. Wait for the pending message to clear before judging the match.
+
+The range limits where the Correction is rendered. Capture still analyzes the supported full range, so you can narrow or reopen either end later without recapturing or running Correct Target again.
 
 The editable band frequencies **do not move** when either range limit changes. Instead, the range acts as a non-destructive mask over the existing grid:
 
@@ -286,7 +288,9 @@ A global output trim added to the Correction. Use it for level management; Tone 
 
 ### Emergency Clip Guard
 
-Range: **-12 to +20 dBFS**. Default: **+6 dBFS**.
+Open **Correction controls**, then find **Output**. After **Correction Gain**, Tab reaches **Enable Emergency Clip Guard**, then **Emergency Clip Guard Ceiling**. The guard starts on, including in older sessions that have no switch setting. The ceiling ranges from **-12 to +20 dBFS** and defaults to **+6 dBFS**.
+
+The guard clamps the processed signal, including during bypass fades. The dry signal passes unchanged. Even +20 dBFS is a ceiling. Turn the switch off to remove the clamp entirely. This can allow very high peaks through. The ceiling setting is retained when disabled.
 
 This is a blunt, low-resource last-resort clip guard. It exists to stop an extreme Correction from running away; it is not supposed to replace a good limiter. If you are leaning on it regularly, fix the gain structure or put a limiter you trust after Tone Trace.
 
@@ -338,7 +342,7 @@ Closely spaced bands show enough frequency detail to tell them apart, both visua
 
 ### Trace Curve mode
 
-**Trace Curve** is a toggle button in the Windows editor. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
+**Trace Curve** follows the selected band. The graph marker and Curve Readout follow band navigation and edits. Lock solo keeps the listening range fixed while you inspect other bands. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
 
 Trace tones remain available while Frozen because they are navigation aids, not capture-status notifications.
 
@@ -374,7 +378,7 @@ During offline rendering, Tone Trace suppresses its generated tones so they are 
 
 **Tone Notifications** turns generated feedback tones on or off, including confidence tones, warning sweeps, page sweeps, and Trace Curve navigation tones. Default: **On**.
 
-**Confidence Tone Volume** controls notification and trace-tone level, from **-60 to -12 dB**. **-60 dB** is shown as **Off** in the accessible host text. Both settings are in **Options...** on Capture and transfer.
+**Confidence Tone Volume** controls notification and trace-tone level, from **-60 to -12 dB**. **-60 dB** is shown as **Off** in the accessible host text. Both settings are in **Options...** on every page.
 
 ## Reading the curves
 
@@ -404,7 +408,7 @@ Reference and Target are displayed relative to their own broad level so the grap
 
 The graph's vertical range adapts to the curves. The dB axis shows the current levels and the legend says **Auto scale (dB)**. This changes the drawing scale, not the learned match. Exact values are available in Curve Readout.
 
-Moving the pointer across the graph places a dashed cursor line. **Curve Readout** gives the frequency, Reference and Target levels relative to their respective means, and Correction + gain at that point. Trace Curve also updates the readout. A new instance briefly explains these ways of inspecting the curve.
+With Trace Curve off, moving the pointer across the graph places a dashed cursor line. **Curve Readout** gives the frequency, Reference and Target levels relative to their respective means, and Correction + gain at that point. Trace Curve also updates the readout. A new instance briefly explains these ways of inspecting the curve.
 
 ## Understanding capture status
 
@@ -562,7 +566,7 @@ Host undo and autosave state requests do not intentionally interrupt a live capt
 
 Individual band gains, Solo selected band and Lock solo are saved with the project. They are unavailable as host automation parameters.
 
-You can automate **Correction Gain**, **Emergency Clip Guard**, **Confidence Tone Volume**, **Tone Notifications**, and **Bypass** in your host. Tone Trace smooths gain changes and reads automation once per audio block, so a change can land slightly after the point you drew.
+You can automate **Correction Gain**, **Enable Emergency Clip Guard**, **Emergency Clip Guard Ceiling**, **Confidence Tone Volume**, **Tone Notifications**, and **Bypass** in your host. Tone Trace smooths gain changes and reads automation once per audio block, so a change can land slightly after the point you drew.
 
 **Maximum Correction**, **Strength**, **frequency range (Low and High)**, **Q / Sharpness**, and **Full Correction Range** can also be automated and adjusted through REAPER/OSARA. Tone Trace recalculates the Correction when you change them, without restarting capture. You may hear a short delay before the new setting takes effect. If you make several changes quickly, Tone Trace may apply only the latest setting. These controls do not provide sample-accurate automation. For offline rendering, use static Correction settings and wait for the Correction to finish updating before rendering or exporting.
 
@@ -641,27 +645,30 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 
 ## Parameter reference
 
-| Parameter | Range | Default | Access |
-| --- | --- | --- | --- |
-| Workflow Step | 0–7 | 0 | writable |
-| Status | 0–30 | 0 | read-only |
-| Last Command | 0–7 | 0 | read-only |
-| Match Mode | 0–4 | Voice | writable |
-| Maximum Correction | 1–60 dB | 18 dB | writable |
-| Full Correction Range | Off/On | Off | writable |
-| Correction Strength | -1 to +1 | +1 | writable |
-| Correction Resolution | 1–120 bands | 30 | writable |
-| Correction Range Low | 10–18000 Hz | 10 Hz | writable |
-| Correction Range High | 20–30000 Hz | 30000 Hz | writable |
-| Correction Q / Sharpness | 0.5–1.5 | 1.0 | writable |
-| Correction Gain | -24 to +12 dB | 0 dB | writable |
-| Emergency Clip Guard | -12 to +20 dBFS | +6 dBFS | writable |
-| Confidence Tone Volume | -60 to -12 dB | -12 dB | writable |
-| Capture Confidence | 0–1 | 0 | read-only |
-| Curve Drift | 0–60 | 60 | read-only |
-| Capture Time | 0–3600 s host range | 0 | read-only; 30 s standard / 60 s Custom Max Capture |
-| Tone Notifications | Off/On | On | writable |
-| Bypass | Off/On | Off | writable |
+| Parameter | Range | Default | Editor location | Host automation |
+| --- | --- | --- | --- | --- |
+| Workflow Step | 0–7 | 0 | Capture commands and Options reset | No |
+| Status | 0–30 | 0 | Workflow Status on every page | Read-only |
+| Last Command | 0–7 | 0 | Workflow Status on every page | Read-only |
+| Match Mode | 0–4 | Voice | Capture | No |
+| Maximum Correction | 1–60 dB | 18 dB | Correction | Yes |
+| Full Correction Range | Off/On | Off | Correction | Yes |
+| Correction Strength | -1 to +1 | +1 | Correction | Yes |
+| Correction Resolution | 1–120 bands | 30 | Correction and Bands (R) | No |
+| Correction Range Low | 10–18000 Hz | 10 Hz | Correction | Yes |
+| Correction Range High | 20–30000 Hz | 30000 Hz | Correction | Yes |
+| Correction Q / Sharpness | 0.5–1.5 | 1.0 | Correction | Yes |
+| Correction Gain | -24 to +12 dB | 0 dB | Correction, Output | Yes |
+| Enable Emergency Clip Guard | Off/On | On | Correction, Output | Yes |
+| Emergency Clip Guard Ceiling | -12 to +20 dBFS | +6 dBFS | Correction, Output | Yes |
+| Confidence Tone Volume | -60 to -12 dB | -12 dB | Options (O) | Yes |
+| Capture Confidence | 0–1 | 0 | Workflow Status on every page | Read-only |
+| Curve Drift | 0–60 | 60 | Workflow Status on every page | Read-only |
+| Capture Time | 0–3600 s host range | 0 | Workflow Status on every page | Read-only |
+| Tone Notifications | Off/On | On | Options (O) | Yes |
+| Bypass | Off/On | Off | Every page (B) | Yes |
+
+Capture Time measures accepted audio up to 30 seconds in standard modes and 60 seconds in Custom Max Capture. Individual bands, Find, Trace Curve, Solo, Lock solo and file commands are editor controls without host automation lanes.
 
 ### Workflow Step values
 

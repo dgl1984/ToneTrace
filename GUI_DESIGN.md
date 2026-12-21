@@ -3,14 +3,14 @@
 The Windows VST3 and CLAP formats share one editor and the unchanged released
 1.0.5 DSP engine. Default size is 960x780; minimum is 720x640. Compact layouts
 reduce spacing and row height without shrinking the type. Bypass is the same
-accessible control on every page, with its existing focus order. The header
+accessible control on every page, beside Options in the global focus order. The header
 also shows workflow status and output gain. The recommended ready workflow
 action receives visual emphasis; other commands retain their accessible names
 and explanatory behavior.
 
-The Capture page contains workflow actions, Match Mode, Options, transfers,
-Status, Curve Description, and Copy Curve Description. Correction contains
-numeric and safety controls. Bands use balanced groups of at most ten faders,
+Capture starts with Match Mode, then the four workflow actions, status,
+transfers and Curve Description. Status is reachable on every page. Correction
+groups Gain, the guard switch and its dBFS ceiling under Output. Bands use balanced groups of at most ten faders,
 with frequency labels, a neutral-position mark, and exact dB values. Resolution
 remains available on Bands pages. Bypass is always in the header. When tabs
 would be too narrow, All pages opens the complete page menu; Down on the
@@ -42,7 +42,7 @@ while focused. Band values expose a string Value interface with dB units;
 adjacent frequency names remain distinct.
 
 Left/Right navigates bands, Up/Down changes 1 dB, Page Up/Down changes 6 dB,
-Home/End selects limits, and 0/N neutralizes. Enter opens exact entry. T/F2
+Home/End selects limits, and 0/N neutralizes. Enter opens exact entry. Return commits, Escape cancels and Tab commits before moving focus. Finish entry before changing pages. T/F2
 toggles Trace Curve. Ctrl+Tab/Ctrl+Shift+Tab changes pages. Ordinary controls and
 text entry retain their keys. Wheel steps are 1 dB or 6 dB with Shift;
 double-click neutralizes. Notification tones are suppressed when disabled,

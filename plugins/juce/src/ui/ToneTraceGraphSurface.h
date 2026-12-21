@@ -29,6 +29,7 @@ public:
     void mouseExit(const juce::MouseEvent&) override;
     void setSolo(double low, double high) { soloLow_ = low; soloHigh_ = high; repaint(); }
     void setTraceFrequency(double frequencyHz);
+    double traceFrequency() const noexcept { return traceHz_; }
     std::function<void(double)> onInspectFrequency;
     void updateFromState(const tonetrace::ProfileSnapshot*, const tonetrace::IrRenderSettings&, double);
 
@@ -42,5 +43,6 @@ private:
     double rangeDb_ = 12.0;
     double soloLow_{}, soloHigh_{};
     double cursorHz_ = 0.0;
+    double traceHz_ = 0.0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToneTraceGraphSurface)
 };

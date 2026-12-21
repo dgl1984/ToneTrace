@@ -893,6 +893,21 @@ bool ToneTraceProcessor::captureActive() const noexcept
         || current == tonetrace::capture::WorkflowPhase::CapturingTarget;
 }
 
+juce::String ToneTraceProcessor::correctionNotice() const
+{
+    const auto current = currentObservedCorrectionSettings();
+    if (current[3] >= current[4])
+        return "Not applied. Correction Range Low must be below High.\n";
+    const auto state = rebuildState_.load();
+    bool pending = analysisBusy() || state == RebuildState::pending
+        || (profileActive() && matchModeIndex() != lastObservedMatchModeIndex_.load());
+    for (std::size_t i = 0; i < current.size(); ++i)
+        pending |= std::abs(current[i] - lastObservedCorrectionSettings_[i].load()) > 0.0005;
+    if (pending) return "Correction pending. Requested settings are not yet applied.\n";
+    if (state == RebuildState::failed) return "Rebuild failed. Requested settings were not applied.\n";
+    return {};
+}
+
 juce::String ToneTraceProcessor::statusSummary() const
 {
     const auto currentStatus = static_cast<tonetrace::capture::Status>(statusCode());
@@ -1329,6 +1344,9 @@ ToneTraceTransferResult ToneTraceProcessor::importReference(const tonetrace::Spe
 
 ToneTraceTransferResult ToneTraceProcessor::importTarget(const tonetrace::SpectrumCapture& capture)
 {
+    if (continuousValue(tonetrace::product::kCorrectionRangeLowIndex)
+        >= continuousValue(tonetrace::product::kCorrectionRangeHighIndex))
+        return { false, "Correction Range Low must be below High." };
     try { tonetrace::validateSpectrumCapture(capture); }
     catch (const std::exception& e) { return { false, juce::String::fromUTF8(e.what()) }; }
     if (capture.points.size() > kMaximumPersistedCapturePoints)
@@ -1644,7 +1662,8 @@ void ToneTraceProcessor::consumeCorrectionSettingChanges()
             manualGains_, static_cast<std::size_t>(newResolution), low, high);
     }
 
-    lastObservedCorrectionSettings_ = current;
+    for (std::size_t i = 0; i < current.size(); ++i)
+        lastObservedCorrectionSettings_[i].store(current[i]);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
 }
 
@@ -1741,6 +1760,13 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
 
     if (step == 3)
     {
+        if (continuousValue(tonetrace::product::kCorrectionRangeLowIndex)
+            >= continuousValue(tonetrace::product::kCorrectionRangeHighIndex))
+        {
+            setWorkflowStepFromEngine(2);
+            requestWarningTone();
+            return;
+        }
         if (phase != tonetrace::capture::WorkflowPhase::CapturingTarget
             || !targetCorrectable_.load(std::memory_order_acquire))
         {
@@ -2105,7 +2131,9 @@ std::array<double, 7> ToneTraceProcessor::currentObservedCorrectionSettings() co
 void ToneTraceProcessor::synchronizeObservedControlState() noexcept
 {
     lastObservedMatchModeIndex_.store(matchModeIndex(), std::memory_order_release);
-    lastObservedCorrectionSettings_ = currentObservedCorrectionSettings();
+    const auto current = currentObservedCorrectionSettings();
+    for (std::size_t i = 0; i < current.size(); ++i)
+        lastObservedCorrectionSettings_[i].store(current[i]);
 }
 
 tonetrace::MatchMode ToneTraceProcessor::releasedMatchMode(
@@ -2165,6 +2193,8 @@ void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind)
     job.kind = kind;
     job.epoch = analysisEpoch_.load(std::memory_order_acquire);
     job.settings = currentCorrectionSettings();
+    if (kind == AnalysisJobKind::RebuildProfile && job.settings.rangeLowHz >= job.settings.rangeHighHz)
+        return;
 
     {
         const std::lock_guard<std::mutex> lock(analysisMutex_);
@@ -2177,6 +2207,7 @@ void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind)
             && kind == AnalysisJobKind::RebuildProfile)
             return;
         pendingAnalysisJob_ = job;
+        rebuildState_.store(kind == AnalysisJobKind::RebuildProfile ? RebuildState::pending : RebuildState::settled);
     }
     analysisCv_.notify_one();
 }
@@ -2309,7 +2340,12 @@ void ToneTraceProcessor::finishRebuildJob(
     const AnalysisJob& job,
     const tonetrace::jucebridge::CorrectionResult& result)
 {
-    if (!jobStillCurrent(job)) return;
+    {
+        const std::lock_guard<std::mutex> lock(analysisMutex_);
+        if (!jobStillCurrent(job)) return;
+        if (!pendingAnalysisJob_)
+            rebuildState_.store(result.accepted ? RebuildState::settled : RebuildState::failed);
+    }
     if (result.accepted)
     {
         const bool learnedProfile = correctionController_.hasProfile();
@@ -2329,6 +2365,7 @@ void ToneTraceProcessor::finishRebuildJob(
         setStatus(result.issue == tonetrace::ProfileIssue::RendererBusy
             ? tonetrace::capture::Status::RendererBusy
             : tonetrace::capture::Status::AnalysisFailed);
+        bumpReportRevision();
         if (result.issue != tonetrace::ProfileIssue::RendererBusy) requestWarningTone();
     }
 }
@@ -2344,6 +2381,7 @@ void ToneTraceProcessor::invalidateAnalysisWork() noexcept
     analysisBusy_.store(false, std::memory_order_release);
     const std::lock_guard<std::mutex> lock(analysisMutex_);
     pendingAnalysisJob_.reset();
+    rebuildState_.store(RebuildState::settled);
 }
 
 void ToneTraceProcessor::stopAnalysisThread()
@@ -2512,7 +2550,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     // Schema 3 is the last known-good correction build. Its existing named
     // parameters are restored exactly; newly recovered controls take their
-    // released defaults. Schema 4 requires the complete current parameter set.
+    // released defaults. Earlier schema 4 saves predate the guard switch.
     std::vector<float> restored;
     restored.reserve(stateParameters_.size());
     for (const auto& record : stateParameters_)

@@ -190,10 +190,10 @@ Require-Text $editor 'statusField_.hasKeyboardFocus(true)' 'Rapid telemetry upda
 Require-Text $catalog 'kConfidenceToneVolumeIndex = 8' 'Confidence Tone Volume must be an implemented continuous control.'
 Require-Text $catalog 'kToneNotificationsIndex = 1' 'Tone Notifications toggle mapping missing.'
 Require-Text $catalog 'kBypassIndex = 2' 'Bypass toggle mapping missing.'
-Require-Text $catalog 'spec.releasedNumericId == 250 && value <= -59.5' 'Released -60 dB = Off formatting missing.'
+Require-Text $catalog 'control.parameter->releasedNumericId == 250 && value <= -59.5' 'Released -60 dB = Off formatting missing.'
 Require-Text $editorHeader 'std::vector<std::unique_ptr<ToneTraceToggleControl>> toggleControls_' 'Tone toggle controls must be descriptor-driven/reusable.'
 Require-Text $editor 'processor_.toggleParameter(index).addListener(this);' 'Custom toggle controls must stay synchronized with host parameters.'
-Require-Text $editor 'for (auto& control : toggleControls_) control->setExplicitFocusOrder' 'Tone toggles must be in normal Tab order.'
+Require-Text $editor 'toggleControls_[kGuardEnabledIndex]->setExplicitFocusOrder' 'Tone toggles must be in normal Tab order.'
 
 # Visual graph is real but remains a visual duplicate of accessible product state.
 Require-Text $design 'minimumWidth = 720' 'Minimum editor width must remain explicit.'

@@ -132,6 +132,7 @@ public:
         return reportRevision_.load(std::memory_order_acquire);
     }
     [[nodiscard]] juce::String statusSummary() const;
+    [[nodiscard]] juce::String correctionNotice() const;
 
     // Product-state access used by the editor. These are snapshots/copies; the
     // editor never owns DSP state.
@@ -342,7 +343,9 @@ private:
     // Message-thread observation used to coalesce profile rebuilds when retained
     // captures are reinterpreted after Correct/Freeze.
     std::atomic<int> lastObservedMatchModeIndex_ { 1 };
-    std::array<double, 7> lastObservedCorrectionSettings_ {};
+    std::array<std::atomic<double>, 7> lastObservedCorrectionSettings_ {};
+    enum class RebuildState { settled, pending, failed };
+    std::atomic<RebuildState> rebuildState_ { RebuildState::settled };
 
 
     mutable std::mutex manualStateMutex_;
