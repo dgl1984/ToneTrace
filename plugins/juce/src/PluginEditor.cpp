@@ -355,7 +355,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
         if (solo_.getToggleState() && pageSelector_.selectedPage() >= 2)
         {
             const auto index = static_cast<std::size_t>(traceIndex_);
-            if (index < bandControls_.size() && bandControls_[index]->hasKeyboardFocus(true))
+            if (traceButton_.getToggleState() || (index < bandControls_.size() && bandControls_[index]->hasKeyboardFocus(true)))
                 auditionBand(traceIndex_);
             else
                 requestBandPageSweep(pageSelector_.selectedPage());
@@ -747,7 +747,8 @@ void ToneTraceEditor::beginExactEntry(ToneTraceParameterSlider& target)
     exactEditor_->setAccessible(true);
     exactEditor_->setMultiLine(false);
     exactEditor_->setReturnKeyStartsNewLine(false);
-    exactEditor_->setEscapeAndReturnKeysConsumed(false);
+    exactEditor_->setEscapeAndReturnKeysConsumed(true);
+    exactEditor_->addKeyListener(this);
     exactEditor_->setSelectAllWhenFocused(true);
     exactEditor_->setJustification(juce::Justification::centred);
     exactEditor_->setExplicitFocusOrder(target.getExplicitFocusOrder());
@@ -777,68 +778,65 @@ void ToneTraceEditor::beginExactEntry(ToneTraceParameterSlider& target)
     exactEditor_->grabKeyboardFocus();
 }
 
-void ToneTraceEditor::queueExactFinish(bool apply, bool returnFocus)
+void ToneTraceEditor::queueExactFinish(bool apply, bool returnFocus, int direction)
 {
     if (exactEditor_ == nullptr || (exactTarget_ == nullptr && bandExactTarget_ == nullptr) || exactFinishQueued_) return;
     exactFinishQueued_ = true;
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
-    juce::MessageManager::callAsync([safe, apply, returnFocus]
+    const juce::Component::SafePointer<juce::TextEditor> draft(exactEditor_.get());
+    juce::MessageManager::callAsync([safe, draft, apply, returnFocus, direction]
     {
-        if (safe != nullptr) safe->finishExactEntry(apply, returnFocus);
+        if (safe && draft && safe->exactEditor_.get() == draft.getComponent())
+            safe->finishExactEntry(apply, returnFocus, direction);
     });
 }
 
-void ToneTraceEditor::finishExactEntry(bool apply, bool returnFocus)
+void ToneTraceEditor::finishExactEntry(bool apply, bool returnFocus, int direction)
 {
-    if (exactEditor_ == nullptr || (exactTarget_ == nullptr && bandExactTarget_ == nullptr)) return;
+    if (!exactEditor_) return;
 
-    exactFinishQueued_ = false;
     const auto enteredText = exactEditor_->getText();
-
-    if (bandExactTarget_ != nullptr)
-    {
-        auto* target = bandExactTarget_;
-        double parsed = target->getValue();
-        const bool applied = apply && target->parseExactText(enteredText, parsed);
-        exactEditor_->setVisible(false);
-        target->setVisible(true);
-        if (returnFocus) target->grabKeyboardFocus();
-        removeChildComponent(exactEditor_.get());
-        exactEditor_.reset();
-        bandExactTarget_ = nullptr;
-        if (applied)
-        {
-            clearExactEntryError();
-            processor_.setBandValueDb(target->bandIndex(), parsed);
-            target->setFromProcessor(parsed);
-        }
-        else if (apply)
-            showBandExactEntryError(*target);
-        updateBandControls();
-        resized();
-        return;
-    }
-
-    auto* target = exactTarget_;
-    double parsed = target->getValue();
-    const bool applied = apply && target->parseExactText(enteredText, parsed);
-
-    exactEditor_->setVisible(false);
-    target->setVisible(true);
-    if (returnFocus) target->grabKeyboardFocus();
+    auto* band = bandExactTarget_;
+    auto* slider = exactTarget_;
+    juce::Component::SafePointer<juce::Component> target(
+        band ? static_cast<juce::Component*>(band) : static_cast<juce::Component*>(slider));
+    exactEditor_->onFocusLost = nullptr;
     removeChildComponent(exactEditor_.get());
     exactEditor_.reset();
     exactTarget_ = nullptr;
+    bandExactTarget_ = nullptr;
+    exactFinishQueued_ = false;
 
-    if (applied)
+    double parsed = 0.0;
+    if (apply && band)
     {
-        clearExactEntryError();
-        target->setFromExactEntry(parsed);
+        if (band->parseExactText(enteredText, parsed))
+            processor_.setBandValueDb(band->bandIndex(), parsed);
+        else
+            showBandExactEntryError(*band);
     }
-    else if (apply)
-        showExactEntryError(*target);
+    else if (apply && slider)
+    {
+        if (slider->parseExactText(enteredText, parsed))
+            slider->setFromExactEntry(parsed);
+        else
+            showExactEntryError(*slider);
+    }
+
+    updatePageVisibility();
+    if (band)
+    {
+        updateBandControls();
+        refreshTrace();
+    }
     updateVisualValueLabels();
     resized();
+    if (returnFocus && target && target->isShowing())
+    {
+        target->grabKeyboardFocus();
+        if (direction != 0 && !exactEntryError_.isVisible())
+            target->moveKeyboardFocusToSibling(direction > 0);
+    }
 }
 
 void ToneTraceEditor::clearExactEntryError()
@@ -882,7 +880,8 @@ void ToneTraceEditor::beginBandExactEntry(std::size_t bandIndex)
     exactEditor_->setAccessible(true);
     exactEditor_->setMultiLine(false);
     exactEditor_->setReturnKeyStartsNewLine(false);
-    exactEditor_->setEscapeAndReturnKeysConsumed(false);
+    exactEditor_->setEscapeAndReturnKeysConsumed(true);
+    exactEditor_->addKeyListener(this);
     exactEditor_->setSelectAllWhenFocused(true);
     exactEditor_->setJustification(juce::Justification::centred);
     exactEditor_->setExplicitFocusOrder(target.getExplicitFocusOrder());
@@ -939,6 +938,7 @@ void ToneTraceEditor::updateGraph()
             for (auto* capture : { &graphSnapshot_->reference, &graphSnapshot_->target })
                 if (capture->fftSize == 1) capture->points.clear();
         graphSurface_.updateFromState(graphSnapshot_.get(), graphSettings_, maximum);
+        refreshTrace();
         const auto detail = [&](const tonetrace::CorrectionModel& model)
         {
             return juce::String::fromUTF8(tonetrace::jucebridge::describeEq(model, graphSettings_, maximum).c_str());
@@ -977,13 +977,22 @@ void ToneTraceEditor::updateGraph()
     curveDescription_.setContent(completedDescription_, false);
 }
 
+void ToneTraceEditor::refreshTrace()
+{
+    if (!traceButton_.getToggleState()) return;
+    traceIndex_ = juce::jlimit(0, processor_.bandCount() - 1, traceIndex_);
+    const auto hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
+    graphSurface_.setTraceFrequency(hz);
+    updateCurveReadout(hz, true, false);
+}
+
 void ToneTraceEditor::toggleTrace()
 {
     const bool enabled = !traceButton_.getToggleState();
     traceButton_.setToggleState(enabled, juce::dontSendNotification);
     if (enabled)
     {
-        traceIndex_ = processor_.bandCount() / 2;
+        traceIndex_ = juce::jlimit(0, processor_.bandCount() - 1, traceIndex_);
         const double hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
         updateCurveReadout(hz, true, false);
         announceTransferResult("Trace Curve on. " + curveReadout_.getText(), false);
@@ -1134,6 +1143,7 @@ void ToneTraceEditor::jumpToBand(std::size_t index, double gain, const juce::Str
     announceTransferResult(reason + ", band "
         + juce::String(static_cast<int>(index + 1)) + ", " + juce::String(processor_.bandFrequencyHz(index), 1)
         + " Hz, " + juce::String(gain, 2) + " dB" + (lock_.getToggleState() ? ". Solo locked." : ""), false);
+    refreshTrace();
 }
 
 void ToneTraceEditor::visibilityChanged()
@@ -1191,7 +1201,14 @@ void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
 
 bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* origin)
 {
-    if ((exactEditor_ && exactEditor_->isVisible()) || isCurrentlyBlockedByAnotherModalComponent()) return false;
+    if (isCurrentlyBlockedByAnotherModalComponent()) return false;
+    if (exactEditor_ && exactEditor_->isVisible())
+    {
+        if (key.getKeyCode() != juce::KeyPress::tabKey || key.getModifiers().isAltDown()) return false;
+        if (!key.getModifiers().isCtrlDown() && !key.getModifiers().isCommandDown())
+            queueExactFinish(true, true, key.getModifiers().isShiftDown() ? -1 : 1);
+        return true;
+    }
     const auto mods = key.getModifiers();
     if (mods.isCtrlDown() || mods.isAltDown() || mods.isCommandDown()) return false;
     if (frequency_.isVisible())
@@ -1277,19 +1294,19 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
     const auto pages = tonetrace::ui::toneTraceBandPageSizes(resolution, widthCapacity);
     if (resolution == lastResolution_ && pages == bandPageSizes_) return false;
 
-    if (bandExactTarget_ != nullptr && exactEditor_ != nullptr)
+    const bool cancelDraft = bandExactTarget_ && exactEditor_;
+    std::size_t focusedBand = cancelDraft ? bandExactTarget_->bandIndex() : 0;
+    const int oldResolution = lastResolution_;
+    bool hadBandFocus = cancelDraft && exactEditor_->hasKeyboardFocus(true);
+    if (cancelDraft)
     {
-        exactEditor_->setVisible(false);
+        exactEditor_->onFocusLost = nullptr;
         removeChildComponent(exactEditor_.get());
         exactEditor_.reset();
         bandExactTarget_ = nullptr;
         exactFinishQueued_ = false;
     }
-
-    std::size_t focusedBand = 0;
-    const int oldResolution = lastResolution_;
-    bool hadBandFocus = false;
-    if (preserveFocus)
+    if (preserveFocus && !cancelDraft)
         for (const auto& band : bandControls_)
             if (band->hasKeyboardFocus(true)) { focusedBand = band->bandIndex(); hadBandFocus = true; break; }
 
@@ -1299,6 +1316,9 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
     bandPageSizes_ = pages;
     bandPageCount_ = static_cast<int>(pages.size());
     lastResolution_ = resolution;
+    traceIndex_ = oldResolution <= 1 ? resolution / 2
+        : juce::jlimit(0, resolution - 1, juce::roundToInt(
+            double(traceIndex_) * (resolution - 1) / (oldResolution - 1)));
 
     for (int i = 0; i < resolution; ++i)
     {
@@ -1312,8 +1332,7 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
         slider->onFocus = [this](std::size_t band)
         {
             traceIndex_ = static_cast<int>(band);
-            if (traceButton_.getToggleState())
-                graphSurface_.setTraceFrequency(processor_.bandFrequencyHz(band));
+            refreshTrace();
             processor_.lastFocusedBandHz_ = bandControls_[band]->frequencyHz();
             if (!restoringBand_) auditionBand(traceIndex_);
         };
@@ -1379,12 +1398,17 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
         first = last + 1;
     }
     pageSelector_.setPages(pageNames, selectedPage);
+    refreshTrace();
     for (auto* child : getChildren()) child->addKeyListener(this);
     updateBandControls();
-    if (solo_.getToggleState() && selectedPage >= 2 && !hadBandFocus)
+    if (traceButton_.getToggleState() && solo_.getToggleState() && !hadBandFocus)
+        selectSolo(traceIndex_, 1);
+    else if (solo_.getToggleState() && selectedPage >= 2 && !hadBandFocus)
         requestBandPageSweep(selectedPage);
     if (hadBandFocus && !bandControls_.empty())
         bandControls_[remappedBand]->grabKeyboardFocus();
+    if (cancelDraft)
+        announceTransferResult("Band layout changed. Exact entry cancelled. Previous value kept.", true);
     return true;
 }
 
@@ -2000,7 +2024,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key)
 {
     if (keyPressed(key, this)) return true;
     const auto modifiers = key.getModifiers();
-    if (key.getKeyCode() == juce::KeyPress::tabKey && modifiers.isCtrlDown()
+    if (!exactEditor_ && key.getKeyCode() == juce::KeyPress::tabKey && modifiers.isCtrlDown()
         && !modifiers.isAltDown())
         return pageSelector_.selectRelativeFromUser(modifiers.isShiftDown() ? -1 : 1);
 

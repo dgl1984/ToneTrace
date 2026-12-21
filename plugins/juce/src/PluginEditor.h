@@ -71,6 +71,7 @@ private:
     void updateGraph();
     bool keyPressed(const juce::KeyPress&, juce::Component*) override;
     void toggleTrace();
+    void refreshTrace();
     void queueBandRestore();
     bool restoreQueued_ = false;
     bool restoringBand_ = false;
@@ -83,8 +84,8 @@ private:
     void updateBandControls();
     void beginExactEntry(ToneTraceParameterSlider& target);
     void beginBandExactEntry(std::size_t bandIndex);
-    void queueExactFinish(bool apply, bool returnFocus);
-    void finishExactEntry(bool apply, bool returnFocus);
+    void queueExactFinish(bool apply, bool returnFocus, int direction = 0);
+    void finishExactEntry(bool apply, bool returnFocus, int direction = 0);
     void clearExactEntryError();
     void showExactEntryError(const ToneTraceParameterSlider& target);
     void showBandExactEntryError(const ToneTraceBandSlider& target);

@@ -168,8 +168,8 @@ Reject-Text $processor 'Beep(' 'Win32 Beep fallback must not live in PluginProce
 # Exact entry stays transient and tied to the invoking slider.
 Require-Text $editorHeader 'ToneTraceParameterSlider* exactTarget_ = nullptr;' 'Exact entry must track the invoking slider.'
 Require-Text $editor 'beginExactEntry(ToneTraceParameterSlider& target)' 'Exact entry must be one reusable path.'
-Require-Text $editor 'target->parseExactText' 'Exact entry must use descriptor parsing.'
-Require-Text $editor 'target->setFromExactEntry(parsed);' 'Exact commit must return through the slider path.'
+Require-Text $editor 'slider->parseExactText' 'Exact entry must use descriptor parsing.'
+Require-Text $editor 'slider->setFromExactEntry(parsed);' 'Exact commit must return through the slider path.'
 Require-Text $editor 'exactEditor_->grabKeyboardFocus();' 'User-invoked exact entry must receive focus.'
 Require-Text $editor 'target->grabKeyboardFocus();' 'Commit/cancel must return focus to the invoking slider.'
 Require-Text $editor 'removeChildComponent(exactEditor_.get());' 'Exact editor must leave hierarchy on close.'
