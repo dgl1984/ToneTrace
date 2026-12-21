@@ -94,6 +94,7 @@ private:
     void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {}, bool withEdits = false);
     void chooseImport(int kind);
     void showOptionsDialog();
+    juce::Component::SafePointer<juce::Component> activeOptions_;
     void timerCallback() override;
     juce::String pendingSpeech_;
     bool speechIsError_ = false;

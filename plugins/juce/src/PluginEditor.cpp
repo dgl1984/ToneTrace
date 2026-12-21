@@ -90,10 +90,10 @@ public:
 
 struct ToneTraceOptionsValues
 {
-    bool fullCorrectionRange = false;
+    bool notificationsEdited = false;
     bool toneNotifications = true;
     double confidenceToneVolumeDb = -12.0;
-    bool bypass = false;
+    bool volumeEdited = false;
 };
 
 std::filesystem::path toneTraceFilesystemPath(const juce::File& file)
@@ -119,13 +119,8 @@ public:
 
         setAccessible(true);
         setTitle("Tone Trace EQ Options");
-        setDescription("Tone Trace options for Full Correction Range, tone notifications, confidence tone volume, bypass, and reset.");
-        setSize(470, 350);
-
-        fullRange_.setButtonText("Full Correction Range");
-        fullRange_.setToggleState(initial.fullCorrectionRange, juce::dontSendNotification);
-        fullRange_.setDescription("Allow the learned correction to use the full internal correction range.");
-
+        setDescription("Tone notifications, confidence tone volume, and protected reset.");
+        setSize(470, 270);
         toneNotifications_.setButtonText("Tone Notifications");
         toneNotifications_.setToggleState(initial.toneNotifications, juce::dontSendNotification);
         toneNotifications_.setDescription("Enable confidence, warning, page, and trace notification tones.");
@@ -141,9 +136,8 @@ public:
             initial.confidenceToneVolumeDb).c_str()), false);
         toneEditor_.setSelectAllWhenFocused(true);
 
-        bypass_.setButtonText("Bypass");
-        bypass_.setToggleState(initial.bypass, juce::dontSendNotification);
-        bypass_.setDescription("Crossfade Tone Trace to dry input and suppress correction, generated tones, and clip guard on output.");
+        original_ = initial;
+        originalText_ = toneEditor_.getText();
 
         resetButton_.setButtonText("Reset Tone Trace...");
         resetButton_.setDescription("Reset clears the learned Reference/Target match, manual band edits, Correction Gain, and current capture state after confirmation.");
@@ -159,18 +153,16 @@ public:
         okButton_.setButtonText("OK");
         cancelButton_.setButtonText("Cancel");
 
-        for (auto* c : { static_cast<juce::Component*>(&fullRange_), static_cast<juce::Component*>(&toneNotifications_),
+        for (auto* c : { static_cast<juce::Component*>(&toneNotifications_),
                          static_cast<juce::Component*>(&toneLabel_), static_cast<juce::Component*>(&toneEditor_),
-                         static_cast<juce::Component*>(&bypass_), static_cast<juce::Component*>(&resetButton_),
+                         static_cast<juce::Component*>(&resetButton_),
                          static_cast<juce::Component*>(&resetExplanation_), static_cast<juce::Component*>(&error_),
                          static_cast<juce::Component*>(&okButton_), static_cast<juce::Component*>(&cancelButton_) })
             addAndMakeVisible(*c);
 
         int order = 1;
-        fullRange_.setExplicitFocusOrder(order++);
         toneNotifications_.setExplicitFocusOrder(order++);
         toneEditor_.setExplicitFocusOrder(order++);
-        bypass_.setExplicitFocusOrder(order++);
         resetButton_.setExplicitFocusOrder(order++);
         okButton_.setExplicitFocusOrder(order++);
         cancelButton_.setExplicitFocusOrder(order++);
@@ -187,14 +179,29 @@ public:
         // the first child control. The released Win32 dialog manager did.
         // Restore that behavior explicitly so keyboard and screen-reader users
         // land on a real option without first clicking the dialog.
-        fullRange_.grabKeyboardFocus();
+        toneNotifications_.grabKeyboardFocus();
+    }
+
+    void syncUntouched(bool enabled, double volume)
+    {
+        if (toneNotifications_.getToggleState() == original_.toneNotifications)
+        {
+            original_.toneNotifications = enabled;
+            toneNotifications_.setToggleState(enabled, juce::dontSendNotification);
+        }
+        if (toneEditor_.getText() == originalText_ && volume != original_.confidenceToneVolumeDb)
+        {
+            original_.confidenceToneVolumeDb = volume;
+            originalText_ = juce::String::fromUTF8(tonetrace::product::formatContinuous(
+                tonetrace::product::kImplementedContinuousControls[tonetrace::product::kConfidenceToneVolumeIndex],
+                volume).c_str());
+            toneEditor_.setText(originalText_, false);
+        }
     }
 
     void resized() override
     {
         auto area = getLocalBounds().reduced(18);
-        fullRange_.setBounds(area.removeFromTop(32));
-        area.removeFromTop(8);
         toneNotifications_.setBounds(area.removeFromTop(32));
         area.removeFromTop(8);
 
@@ -203,9 +210,6 @@ public:
         toneRow.removeFromLeft(8);
         toneEditor_.setBounds(toneRow);
         area.removeFromTop(8);
-
-        bypass_.setBounds(area.removeFromTop(32));
-        area.removeFromTop(10);
 
         auto resetRow = area.removeFromTop(66);
         resetButton_.setBounds(resetRow.removeFromLeft(165));
@@ -243,10 +247,10 @@ private:
         }
 
         ToneTraceOptionsValues values;
-        values.fullCorrectionRange = fullRange_.getToggleState();
+        values.notificationsEdited = toneNotifications_.getToggleState() != original_.toneNotifications;
         values.toneNotifications = toneNotifications_.getToggleState();
         values.confidenceToneVolumeDb = toneLevel;
-        values.bypass = bypass_.getToggleState();
+        values.volumeEdited = toneEditor_.getText() != originalText_;
         if (onApply_) onApply_(values);
         closeDialog();
     }
@@ -267,11 +271,11 @@ private:
             }));
     }
 
-    ToneTraceCheckbox fullRange_;
+    ToneTraceOptionsValues original_;
+    juce::String originalText_;
     ToneTraceCheckbox toneNotifications_;
     juce::Label toneLabel_;
     juce::TextEditor toneEditor_;
-    ToneTraceCheckbox bypass_;
     juce::TextButton resetButton_;
     juce::Label resetExplanation_;
     juce::Label error_;
@@ -455,7 +459,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
 
     optionsButton_.setAccessible(true);
     optionsButton_.setWantsKeyboardFocus(true);
-    optionsButton_.setDescription("Open Full Correction Range, tone, bypass, and reset options.");
+    optionsButton_.setDescription("Open notification volume, tone and reset options.");
     optionsButton_.setColour(juce::TextButton::buttonColourId, colour::panelRaised);
     optionsButton_.setColour(juce::TextButton::textColourOffId, colour::text);
     optionsButton_.onClick = [this] { showOptionsDialog(); };
@@ -672,6 +676,9 @@ void ToneTraceEditor::handleAsyncUpdate()
     for (std::size_t index = 0; index < toggleControls_.size(); ++index)
         toggleControls_[index]->setFromHost(processor_.toggleValue(index));
     matchModeControl_->setFromHostIndex(processor_.matchModeIndex());
+    if (auto* dialog = dynamic_cast<ToneTraceOptionsComponent*>(activeOptions_.getComponent()))
+        dialog->syncUntouched(processor_.toggleValue(tonetrace::product::kToneNotificationsIndex),
+                              processor_.continuousValue(tonetrace::product::kConfidenceToneVolumeIndex));
     const bool pagesChanged = rebuildViewPages(true);
     if (pagesChanged) resized();
     syncSolo();
@@ -1212,7 +1219,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
             {
                 const auto i = tonetrace::product::kBypassIndex;
                 const bool bypass = !processor_.toggleValue(i);
-                processor_.setToggleFromUi(i, bypass);
+                toggleControls_[i]->onUserToggle(bypass);
                 announceTransferResult(bypass ? "Bypass on" : "Bypass off", false);
                 return true;
             }
@@ -1593,11 +1600,8 @@ void ToneTraceEditor::timerCallback()
 void ToneTraceEditor::showOptionsDialog()
 {
     ToneTraceOptionsValues initial;
-    initial.fullCorrectionRange = processor_.toggleValue(tonetrace::product::kFullCorrectionRangeIndex);
     initial.toneNotifications = processor_.toggleValue(tonetrace::product::kToneNotificationsIndex);
     initial.confidenceToneVolumeDb = processor_.continuousValue(tonetrace::product::kConfidenceToneVolumeIndex);
-    initial.bypass = processor_.toggleValue(tonetrace::product::kBypassIndex);
-
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     auto content = std::make_unique<ToneTraceOptionsComponent>(
         initial,
@@ -1613,12 +1617,11 @@ void ToneTraceEditor::showOptionsDialog()
                 processor.setToggleFromUi(index, value);
                 processor.endToggleGesture(index);
             };
-            setToggle(tonetrace::product::kFullCorrectionRangeIndex, values.fullCorrectionRange);
-            setToggle(tonetrace::product::kToneNotificationsIndex, values.toneNotifications);
-            setToggle(tonetrace::product::kBypassIndex, values.bypass);
+            if (values.notificationsEdited)
+                setToggle(tonetrace::product::kToneNotificationsIndex, values.toneNotifications);
 
             const auto toneIndex = tonetrace::product::kConfidenceToneVolumeIndex;
-            if (std::abs(processor.continuousValue(toneIndex) - values.confidenceToneVolumeDb) > 0.0005)
+            if (values.volumeEdited && std::abs(processor.continuousValue(toneIndex) - values.confidenceToneVolumeDb) > 0.0005)
             {
                 processor.beginContinuousGesture(toneIndex);
                 processor.setContinuousFromUi(toneIndex, values.confidenceToneVolumeDb);
@@ -1644,8 +1647,9 @@ void ToneTraceEditor::showOptionsDialog()
     options.useBottomRightCornerResizer = false;
     if (openEditorDialog(options))
     {
+        activeOptions_ = optionsContent;
         optionsContent->focusInitialControl();
-        announceTransferResult("Tone Trace options. Full Correction Range " + juce::String(initial.fullCorrectionRange ? "on" : "off"), false);
+        announceTransferResult("Tone Trace options. Tone Notifications " + juce::String(initial.toneNotifications ? "on" : "off"), false);
     }
 }
 
@@ -1986,10 +1990,8 @@ int ToneTraceEditor::getSnapshotPageCount() const noexcept
 std::unique_ptr<juce::Component> ToneTraceEditor::createOptionsSnapshotComponent()
 {
     ToneTraceOptionsValues initial;
-    initial.fullCorrectionRange = processor_.toggleValue(tonetrace::product::kFullCorrectionRangeIndex);
     initial.toneNotifications = processor_.toggleValue(tonetrace::product::kToneNotificationsIndex);
     initial.confidenceToneVolumeDb = processor_.continuousValue(tonetrace::product::kConfidenceToneVolumeIndex);
-    initial.bypass = processor_.toggleValue(tonetrace::product::kBypassIndex);
     return std::make_unique<ToneTraceOptionsComponent>(initial, [](const ToneTraceOptionsValues&) {}, [] {});
 }
 #endif
