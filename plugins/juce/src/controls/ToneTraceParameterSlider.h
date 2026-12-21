@@ -15,6 +15,7 @@ public:
     std::function<void()> onUserGestureEnd;
 
     bool keyPressed(const juce::KeyPress&) override;
+    void paint(juce::Graphics&) override;
 
     const tonetrace::product::ContinuousControlSpec& spec() const noexcept { return spec_; }
     void setFromHost(double value);

@@ -35,18 +35,35 @@ float ToneTraceGraphSurface::xFor(double hz) const
         / std::log(highHz / lowHz)) * plot.getWidth();
 }
 
-void ToneTraceGraphSurface::mouseMove(const juce::MouseEvent& event)
+double ToneTraceGraphSurface::frequencyAt(float x) const
 {
     const auto plot = plotBounds();
-    if (plot.getWidth() <= 0) return;
-    const double fraction = std::clamp(static_cast<double>((event.position.x - plot.getX()) / plot.getWidth()), 0.0, 1.0);
-    cursorHz_ = lowHz * std::pow(highHz / lowHz, fraction);
+    const auto fraction = std::clamp((x - plot.getX()) / std::max(1.0f, plot.getWidth()), 0.0f, 1.0f);
+    return lowHz * std::pow(highHz / lowHz, fraction);
+}
+
+void ToneTraceGraphSurface::mouseDown(const juce::MouseEvent& event)
+{
+    if (traceHz_ > 0 && event.mods.isLeftButtonDown() && plotBounds().contains(event.position) && onSelectFrequency)
+        onSelectFrequency(frequencyAt(event.position.x));
+}
+
+void ToneTraceGraphSurface::mouseMove(const juce::MouseEvent& event)
+{
+    if (traceHz_ > 0) return;
+    cursorHz_ = frequencyAt(event.position.x);
     if (onInspectFrequency) onInspectFrequency(cursorHz_);
     repaint();
 }
 
 void ToneTraceGraphSurface::mouseExit(const juce::MouseEvent&) { cursorHz_ = 0.0; repaint(); }
-void ToneTraceGraphSurface::setTraceFrequency(double hz) { traceHz_ = hz; repaint(); }
+void ToneTraceGraphSurface::setTraceFrequency(double hz)
+{
+    traceHz_ = hz;
+    cursorHz_ = 0;
+    setMouseCursor(hz > 0 ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    repaint();
+}
 void ToneTraceGraphSurface::resized() { rebuildPaths(); }
 
 void ToneTraceGraphSurface::updateFromState(const tonetrace::ProfileSnapshot* snapshot,
@@ -60,8 +77,8 @@ void ToneTraceGraphSurface::updateFromState(const tonetrace::ProfileSnapshot* sn
         for (const auto& p : snapshot->target.points)
             if (std::isfinite(p.frequencyHz) && std::isfinite(p.levelDb)) target_.push_back({p.frequencyHz, p.levelDb});
     }
-    constexpr int samples = 320;
-    if (snapshot != nullptr || tonetrace::hasManualCorrection(settings))
+    constexpr int samples = 640;
+    if (snapshot != nullptr || tonetrace::hasManualCorrection(settings) || settings.correctionGainDb != 0.0)
         for (int i = 0; i < samples; ++i)
         {
             const double hz = lowHz * std::pow(highHz / lowHz, static_cast<double>(i) / (samples - 1));
@@ -171,11 +188,39 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
     if (marker > 0)
     {
         const float x = xFor(marker);
-        g.setColour(colour::focus);
-        g.drawDashedLine({x, plot.getY(), x, plot.getBottom()}, dashes, 2);
+        if (traceHz_ <= 0)
+        {
+            g.setColour(colour::focus);
+            g.drawDashedLine({x, plot.getY(), x, plot.getBottom()}, dashes, 2);
+        }
+        else
+        {
+            // Interpolate on the plotted log scale. This dot includes output gain.
+            const auto p = std::lower_bound(correction_.begin(), correction_.end(), marker,
+                [](const Point& point, double hz) { return point.frequencyHz < hz; });
+            double db = 0.0;
+            if (p != correction_.end())
+            {
+                db = p->valueDb;
+                if (p != correction_.begin())
+                {
+                    const auto& a = *(p - 1);
+                    db = std::lerp(a.valueDb, db, std::log(marker / a.frequencyHz)
+                        / std::log(p->frequencyHz / a.frequencyHz));
+                }
+            }
+            const auto y = plot.getCentreY() - float(db / (2 * rangeDb_)) * plot.getHeight();
+            g.setColour(colour::text);
+            g.drawLine(x, plot.getY(), x, plot.getBottom(), 1.2f);
+            g.setColour(colour::background);
+            g.fillEllipse(x - 6, y - 6, 12, 12);
+            g.setColour(colour::accentStrong);
+            g.fillEllipse(x - 4, y - 4, 8, 8);
+        }
     }
     g.setColour(colour::mutedText);
-    g.drawText(correction_.empty() ? "Hz | Capture a Reference to begin. Manual EQ is available on Bands."
+    g.drawText(traceHz_ > 0 ? "Hz | Click the graph to select a band. The dot includes output gain."
+        : correction_.empty() ? "Hz | Capture a Reference to begin. Manual EQ is available on Bands."
         : "Hz | Spectra: relative to each mean. Correction: output dB including gain.",
         bounds.reduced(14, 1).removeFromBottom(16), juce::Justification::centredLeft);
 }

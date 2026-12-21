@@ -1,4 +1,5 @@
 #include "ToneTraceParameterSlider.h"
+#include "ui/ToneTraceDesignSystem.h"
 
 ToneTraceParameterSlider::ToneTraceParameterSlider(
     const tonetrace::product::ContinuousControlSpec& spec)
@@ -36,6 +37,16 @@ ToneTraceParameterSlider::ToneTraceParameterSlider(
     onDragEnd = [this] { endContinuousGesture(); };
     onValueChange = [this] { valueChangedByUser(); };
     setValue(parameter.defaultValue, juce::dontSendNotification);
+}
+
+void ToneTraceParameterSlider::paint(juce::Graphics& g)
+{
+    juce::Slider::paint(g);
+    if (hasKeyboardFocus(true))
+    {
+        g.setColour(tonetrace::ui::colour::focus);
+        g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1), 4.0f, 2.0f);
+    }
 }
 
 bool ToneTraceParameterSlider::keyPressed(const juce::KeyPress& key)

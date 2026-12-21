@@ -23,8 +23,10 @@ identifies Reference (warm solid), Target (blue dashed), and Correction + gain
 Target show levels relative to each spectrum's mean; the pointer readout uses
 the same normalization, with nearest measured spectrum values. Correction is
 output dB including Correction Gain in both the plot and pointer readout. Trace
-Curve continues to report/edit tonal band values separately. The graph is a
-visual duplicate, outside the accessibility tree.
+Curve highlights the selected fader and marks its position on the output curve.
+Clicking the graph in Trace mode uses the same nearest-band selection as Find.
+The graph stays outside the accessibility tree. Keyboard users can use Find,
+the band faders and Curve Readout to select and edit the same values.
 
 Graph paths and completed descriptions are cached until profile revision or
 render inputs change. Pointer movement reuses the cached profile and paths.

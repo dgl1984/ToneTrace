@@ -26,17 +26,20 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseMove(const juce::MouseEvent&) override;
+    void mouseDown(const juce::MouseEvent&) override;
     void mouseExit(const juce::MouseEvent&) override;
     void setSolo(double low, double high) { soloLow_ = low; soloHigh_ = high; repaint(); }
     void setTraceFrequency(double frequencyHz);
     double traceFrequency() const noexcept { return traceHz_; }
     std::function<void(double)> onInspectFrequency;
+    std::function<void(double)> onSelectFrequency;
     void updateFromState(const tonetrace::ProfileSnapshot*, const tonetrace::IrRenderSettings&, double);
 
 private:
     struct Point { double frequencyHz = 0.0; double valueDb = 0.0; };
     juce::Rectangle<float> plotBounds() const;
     float xFor(double hz) const;
+    double frequencyAt(float x) const;
     void rebuildPaths();
     std::vector<Point> reference_, target_, correction_;
     juce::Path referencePath_, targetPath_, correctionPath_, dashedTargetPath_;

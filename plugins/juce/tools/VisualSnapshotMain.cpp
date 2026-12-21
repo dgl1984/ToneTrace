@@ -361,6 +361,13 @@ int main(int argc, char** argv)
                         && renderAndWritePng(populated, output.getChildFile(single), diagnostics).ok;
                     ok = ok && passed;
                     manifest << (passed ? "PASS " : "FAIL ") << single << "\n";
+                    populated.keyPressed(juce::KeyPress('T'));
+                    const auto trace = juce::String(size.name) + "_trace.png";
+                    const bool traced = populated.snapshotReadout().contains("Band 4 of")
+                        && renderAndWritePng(populated, output.getChildFile(trace), diagnostics).ok;
+                    manifest << (traced ? "PASS " : "FAIL ") << trace << "\n";
+                    ok = ok && traced;
+                    populated.keyPressed(juce::KeyPress('T'));
                 }
             }
         }

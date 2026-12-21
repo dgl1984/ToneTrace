@@ -127,6 +127,7 @@ private:
     void openFind();
     void cancelFrequencySearch();
     void jumpFrequency();
+    void selectNearestFrequency(double hz);
     void jumpToBand(std::size_t index, double gain, const juce::String& reason);
     void jumpExtreme(bool boost);
     void showKeyboardHelp();
@@ -174,6 +175,8 @@ private:
     juce::Label statusLabel_;
     ToneTraceReadOnlyField statusField_;
     juce::Label exactEntryError_;
+    int errorPage_ = -1;
+    std::pair<double, double> rangeAtError_ {};
 
     std::unique_ptr<juce::TextEditor> exactEditor_;
     ToneTraceParameterSlider* exactTarget_ = nullptr;

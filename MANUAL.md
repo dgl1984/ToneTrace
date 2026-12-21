@@ -342,7 +342,7 @@ Closely spaced bands show enough frequency detail to tell them apart, both visua
 
 ### Trace Curve mode
 
-**Trace Curve** follows the selected band. The graph marker and Curve Readout follow band navigation and edits. Lock solo keeps the listening range fixed while you inspect other bands. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
+**Trace Curve** follows the selected band. The graph marker, highlighted fader and Curve Readout follow band navigation and edits. With Trace on, click the graph to focus the nearest band, then drag the fader or use the keyboard to edit it. Clicking the graph alone leaves the gain unchanged. The dot shows the curve including Correction Gain. The fader shows the individual band before output gain. Lock solo keeps the listening range fixed while you inspect other bands. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
 
 Trace tones remain available while Frozen because they are navigation aids, not capture-status notifications.
 
@@ -359,7 +359,7 @@ Solo follows the jump unless you have locked it. Press **Escape** to cancel a se
 **Solo selected band** lets you hear the audio within a frequency range. Solo is post-EQ, so you'll hear the effect of your band adjustments as you make them.
 
 1. Start playback. Focus a band or select a Bands page.
-2. Press **S** or check **Solo selected band**. A single band plays when its gain control has focus. Selecting a Bands page plays the range covered by that page.
+2. Press **S** or check **Solo selected band**. A single band plays when its gain control has focus. With Trace off, selecting a Bands page plays the range covered by that page. With Trace on, it selects the first band on that page.
 3. Move to another band or page to change the frequency range. The header shows the band numbers and frequency limits. An amber strip marks the range on the graph.
 4. Press **L** or check **Lock solo** to keep listening to the same range while navigating. Press **L** again to unlock it.
 5. Press **S** again or uncheck **Solo selected band** to hear the full mix.

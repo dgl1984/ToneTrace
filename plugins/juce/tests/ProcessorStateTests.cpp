@@ -297,13 +297,19 @@ void testMatchDetail()
         for (const auto value : ir->channels[0]) append(value);
         juce::MidiBuffer midi;
         juce::AudioBuffer<float> block(2, 256);
+        float outputPeak = 0.0f;
         for (int b = 0; b < 80; ++b)
         {
             block.clear();
             if (b == 20) block.setSample(0, 0, 0.125f);
             processor.processBlock(block, midi);
-            if (b >= 20) samples.append(block.getReadPointer(0), 256 * sizeof(float));
+            if (b >= 20)
+            {
+                samples.append(block.getReadPointer(0), 256 * sizeof(float));
+                outputPeak = std::max(outputPeak, block.getMagnitude(0, 0, 256));
+            }
         }
+        require(std::isfinite(outputPeak) && outputPeak > 0.01f, "silent or invalid match output");
         const auto directory = juce::SystemStats::getEnvironmentVariable("TONETRACE_MATCH_RESULTS", {});
         if (directory.isNotEmpty())
             require(juce::File(directory).getChildFile(juce::String(mode) + "-" + juce::String(depth, 2) + ".bin")
@@ -1320,6 +1326,56 @@ void testEditorTransactions()
         require(field && field->getTitle().contains("exact value"), "exact field not focused");
         field->setText(value, false);
     };
+    const auto& params = p.getParameters();
+    require(params.size() == int(kReleasedParameters.size()), "incomplete parameter list");
+    for (const auto& spec : kReleasedParameters)
+    {
+        int matches = 0;
+        for (auto* parameter : params)
+        {
+            auto* ranged = dynamic_cast<juce::RangedAudioParameter*>(parameter);
+            if (!ranged || ranged->paramID != spec.key) continue;
+            ++matches;
+            const auto& range = ranged->getNormalisableRange();
+            require(near(range.start, spec.minimum) && near(range.end, spec.maximum)
+                    && near(ranged->convertFrom0to1(ranged->getDefaultValue()), spec.defaultValue, 0.003)
+                    && ranged->isAutomatable() == supportsHostAutomation(spec)
+                    && ranged->getLabel() == spec.unit, spec.key);
+        }
+        require(matches == 1, "host identity missing or duplicated");
+    }
+    const float values[] = { 15, 0.7f, 31, 120, 10000, 1.2f, 1, 5 };
+    for (std::size_t i = 0; i < kConfidenceToneVolumeIndex; ++i)
+    {
+        auto* control = slider(i);
+        const auto& spec = kImplementedContinuousControls[i];
+        host(i, values[i]);
+        wait(80);
+        require(near(control->getValue(), values[i], 0.003), "host to editor mismatch");
+        control->grabKeyboardFocus();
+        key(Key::upKey);
+        require(near(p.continuousValue(i), values[i] + spec.keyboardStep, 0.003), "keyboard to host mismatch");
+        draft(control->formatValue(spec.parameter->defaultValue, true));
+        key(Key::returnKey);
+        require(control->hasKeyboardFocus(true) && near(p.continuousValue(i), spec.parameter->defaultValue, 0.003),
+                "exact value to host mismatch");
+    }
+    for (auto i : { kBypassIndex, kFullCorrectionRangeIndex, kGuardEnabledIndex })
+    {
+        auto& param = p.toggleParameter(i);
+        const bool initial = param.get();
+        param.setValueNotifyingHost(initial ? 0.f : 1.f);
+        wait();
+        juce::ToggleButton* control = nullptr;
+        for (auto* child : editor.getChildren())
+            if (child->getTitle() == kImplementedToggleControls[i]->name)
+                control = dynamic_cast<juce::ToggleButton*>(child);
+        require(control && control->getToggleState() != initial, "host to checkbox mismatch");
+        control->grabKeyboardFocus();
+        key(Key::spaceKey);
+        require(param.get() == initial, "Space to host mismatch");
+    }
+    gain->grabKeyboardFocus();
     struct Gestures final : juce::AudioProcessorParameter::Listener
     {
         int starts{}, ends{}, changes{};
@@ -1376,6 +1432,9 @@ void testEditorTransactions()
     for (int i = 0; i < 60 && p.correctionNotice().isNotEmpty(); ++i) wait();
     require(p.correctionNotice().isEmpty(), "valid range did not recover");
 
+    for (auto* child : editor.getChildren())
+        require(!child->isVisible() || child->getTitle() != "Correction range error", "stale range error");
+
     for (bool cancel : { false, true })
     {
         key('O');
@@ -1405,12 +1464,25 @@ void testEditorTransactions()
         if (auto* s = dynamic_cast<ToneTraceBandSlider*>(child); s && s->bandIndex() == 2) s->grabKeyboardFocus();
         if (auto* g = dynamic_cast<ToneTraceGraphSurface*>(child)) graph = g;
     }
+    bypass.setValueNotifyingHost(0.f);
     key('S');
     key('T');
     require(graph && near(graph->traceFrequency(), p.bandFrequencyHz(2))
         && editor.snapshotReadout().contains("Band 3 of 30") && p.soloSelection().first == 2, "trace moved focus");
+    const auto saveView = [&](juce::String name)
+    {
+        const auto directory = juce::SystemStats::getEnvironmentVariable("TONETRACE_MATCH_RESULTS", {});
+        if (directory.isEmpty()) return;
+        const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
+        juce::MemoryOutputStream stream;
+        require(juce::PNGImageFormat().writeImageToStream(image, stream)
+                && juce::File(directory).getChildFile(name + ".png").replaceWithData(stream.getData(), stream.getDataSize()),
+                "native trace evidence");
+    };
+    saveView("selected");
     key(Key::rightKey);
     key(Key::upKey);
+    saveView("edited");
     require(near(graph->traceFrequency(), p.bandFrequencyHz(3)) && p.soloSelection().first == 3
         && editor.snapshotReadout().contains("Band 4 of 30") && editor.snapshotReadout().contains("1.000 dB"), "trace edit stale");
     key('L');
@@ -1430,6 +1502,59 @@ void testEditorTransactions()
     band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
     require(band && band->bandIndex() == 16 && near(graph->traceFrequency(), p.bandFrequencyHz(16)),
             "resolution lost focus or trace");
+    const juce::Point<float> point(48.0f + float(graph->getWidth() - 74) * float(std::log(100.0) / std::log(3000.0)),
+                                   graph->getHeight() * 0.5f);
+    const juce::MouseEvent click(juce::Desktop::getInstance().getMainMouseSource(), point,
+        juce::ModifierKeys(Mods::leftButtonModifier), 1, 0, 0, 0, 0, graph, graph, {}, point, {}, 1, false);
+    graph->mouseDown(click);
+    graph->mouseExit(click);
+    wait();
+    band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
+    require(band && band->bandIndex() == 67 && near(graph->traceFrequency(), p.bandFrequencyHz(67))
+            && p.soloSelection() == locked && editor.snapshotReadout().contains("Band 68 of 120"),
+            "clicking graph lost the trace, focus, or solo lock");
+    saveView("locked");
+    key('L');
+    require(p.soloSelection().first == 67 && !p.soloSelection().locked, "unlock must follow Trace");
+    key(Key::tabKey, Mods::ctrlModifier);
+    auto* tab = juce::Component::getCurrentlyFocusedComponent();
+    require(tab && tab->getExplicitFocusOrder() == 1, "Ctrl+Tab must focus the page selector");
+    key(Key::rightKey);
+    require(!tab->hasKeyboardFocus(true), "Trace stole page selector arrows");
+    key('T');
+    require(graph->traceFrequency() == 0, "Trace left a stale graph marker");
+    editor.setSnapshotPage(1);
+    for (const auto* name : { "Import...", "Export..." })
+    {
+        juce::TextButton* button = nullptr;
+        for (auto* child : editor.getChildren())
+            if (auto* b = dynamic_cast<juce::TextButton*>(child); b && b->getButtonText() == name) button = b;
+        require(button && button->isShowing(), "missing transfer button");
+        editor.toFront(true);
+        button->grabKeyboardFocus();
+        wait();
+        require(button->hasKeyboardFocus(true), "transfer button did not receive focus");
+        require(editor.getPeer()->handleKeyPress(Key(Key::returnKey)), "transfer Return not handled");
+        for (int i = 0; i < 100 && !juce::Component::getCurrentlyModalComponent(); ++i) wait(2);
+        auto* menu = juce::Component::getCurrentlyModalComponent();
+        require(menu && menu->isShowing() && editor.isParentOf(menu), name);
+        std::cout << name << " menu shown, foreground " << juce::Process::isForegroundProcess() << "\n";
+        if (juce::Process::isForegroundProcess())
+        {
+            wait(150);
+            require(juce::Component::getCurrentlyModalComponent() == menu, "transfer menu closed unexpectedly");
+            key(Key::downKey);
+            key(Key::escapeKey);
+        }
+        else
+        {
+            std::cout << "SKIP sustained menu interaction, no foreground process\n";
+            require(menu->keyPressed(Key(Key::downKey)) && menu->keyPressed(Key(Key::escapeKey)),
+                    "menu navigation and dismissal");
+        }
+        wait();
+        require(!juce::Component::getCurrentlyModalComponent(), "menu still open after Escape");
+    }
     std::cout << "Native editor transactions, trace, range and traversal passed\n";
 }
 
@@ -1459,7 +1584,7 @@ void testConcurrentHostParameterChanges()
         require(!juce::Component::getCurrentlyModalComponent(), "dialog did not close");
         if (focused && juce::Process::isForegroundProcess())
             require(origin->hasKeyboardFocus(true), "dialog lost original focus");
-        else std::cout << "SKIP return focus for " << char(shortcut) << "; tested open/close only\\n";
+        else std::cout << "SKIP return focus for " << char(shortcut) << "; tested open/close only\n";
     }
     std::atomic<bool> finished { false };
     std::jthread automation([&]

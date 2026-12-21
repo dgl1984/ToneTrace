@@ -444,6 +444,11 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     addAndMakeVisible(traceButton_);
     copyDescriptionButton_.onClick = [this] { juce::SystemClipboard::copyTextToClipboard(curveDescription_.getText()); };
     addAndMakeVisible(copyDescriptionButton_);
+    graphSurface_.onSelectFrequency = [this](double hz)
+    {
+        if (!traceButton_.getToggleState() || exactEditor_) return;
+        selectNearestFrequency(hz);
+    };
     graphSurface_.onInspectFrequency = [this](double frequency)
     {
         if (!traceButton_.getToggleState()) updateCurveReadout(frequency, false);
@@ -545,7 +550,9 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
                 continuousControls_[index]->setFromHost(processor_.continuousValue(index));
                 const juce::String message = "Correction Range Low must be below High. Previous value kept.";
                 exactEntryError_.setTitle("Correction range error");
+                rangeAtError_ = { processor_.continuousValue(kCorrectionRangeLowIndex), processor_.continuousValue(kCorrectionRangeHighIndex) };
                 exactEntryError_.setText(message, juce::dontSendNotification);
+                errorPage_ = pageSelector_.selectedPage();
                 exactEntryError_.setVisible(true);
                 resized();
                 tonetrace::platform::announce(*this, message, juce::AccessibilityHandler::AnnouncementPriority::high);
@@ -610,6 +617,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     addAndMakeVisible(statusLabel_);
 
     statusField_.setFont(type::small());
+    statusField_.setIndents(5, 3);
     statusField_.setColour(juce::TextEditor::backgroundColourId, colour::panelRaised);
     statusField_.setColour(juce::TextEditor::textColourId, colour::text);
     statusField_.setColour(juce::TextEditor::outlineColourId, colour::border);
@@ -729,6 +737,13 @@ void ToneTraceEditor::handleAsyncUpdate()
     if (auto* dialog = dynamic_cast<ToneTraceOptionsComponent*>(activeOptions_.getComponent()))
         dialog->syncUntouched(processor_.toggleValue(tonetrace::product::kToneNotificationsIndex),
                               processor_.continuousValue(tonetrace::product::kConfidenceToneVolumeIndex));
+    if (exactEntryError_.isVisible() && exactEntryError_.getTitle() == "Correction range error"
+        && (rangeAtError_.first != processor_.continuousValue(tonetrace::product::kCorrectionRangeLowIndex)
+            || rangeAtError_.second != processor_.continuousValue(tonetrace::product::kCorrectionRangeHighIndex)))
+    {
+        clearExactEntryError();
+        resized();
+    }
     const bool pagesChanged = rebuildViewPages(true);
     if (pagesChanged) resized();
     syncSolo();
@@ -776,7 +791,10 @@ void ToneTraceEditor::updateStatusField()
     // Action transitions still update immediately because they carry meaning.
     if (!statusField_.hasKeyboardFocus(true) || semanticChange)
     {
-        statusField_.setContent(notice + processor_.statusSummary(), false);
+        auto summary = processor_.statusSummary();
+        if (pageSelector_.selectedPage() != 0)
+            summary = summary.replace("\n", "  ");
+        statusField_.setContent(notice + summary, false);
         if (notice != lastRenderedNotice_ && notice.isNotEmpty())
             statusField_.setCaretPosition(0);
         lastRenderedNotice_ = notice;
@@ -914,6 +932,7 @@ void ToneTraceEditor::showExactEntryError(const ToneTraceParameterSlider& target
     exactEntryError_.setTitle(name);
     exactEntryError_.setDescription("Exact value entry error message.");
     exactEntryError_.setText(message, juce::dontSendNotification);
+    errorPage_ = pageSelector_.selectedPage();
     exactEntryError_.setVisible(true);
     tonetrace::platform::announce(*this, 
         message, juce::AccessibilityHandler::AnnouncementPriority::high);
@@ -966,6 +985,7 @@ void ToneTraceEditor::showBandExactEntryError(const ToneTraceBandSlider& target)
     exactEntryError_.setTitle(exactEntryError_.getName());
     exactEntryError_.setDescription("Exact band value entry error message.");
     exactEntryError_.setText(message, juce::dontSendNotification);
+    errorPage_ = pageSelector_.selectedPage();
     exactEntryError_.setVisible(true);
     tonetrace::platform::announce(*this, message, juce::AccessibilityHandler::AnnouncementPriority::high);
 }
@@ -1049,6 +1069,7 @@ void ToneTraceEditor::refreshTrace()
         selectSolo(traceIndex_, 1);
     graphSurface_.setTraceFrequency(hz);
     updateCurveReadout(hz, true, false);
+    repaint(controlsPanelBounds_);
 }
 
 void ToneTraceEditor::toggleTrace()
@@ -1057,16 +1078,22 @@ void ToneTraceEditor::toggleTrace()
     traceButton_.setToggleState(enabled, juce::dontSendNotification);
     if (enabled)
     {
-        traceIndex_ = juce::jlimit(0, processor_.bandCount() - 1, traceIndex_);
-        const double hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
-        updateCurveReadout(hz, true, false);
-        announceTransferResult("Trace Curve on. " + curveReadout_.getText(), false);
-        graphSurface_.setTraceFrequency(hz);
+        // Re-entering a band page without focusing a fader must still show a selection.
+        if (pageSelector_.selectedPage() >= 2 && !bandFrequencyLabels_.empty()
+            && !bandFrequencyLabels_[static_cast<std::size_t>(traceIndex_)]->isVisible())
+        {
+            for (std::size_t i = 0; i < bandFrequencyLabels_.size(); ++i)
+                if (bandFrequencyLabels_[i]->isVisible()) { traceIndex_ = static_cast<int>(i); break; }
+        }
+        refreshTrace();
+        tonetrace::platform::announce(*this, "Trace Curve on. " + curveReadout_.getText(),
+            juce::AccessibilityHandler::AnnouncementPriority::medium);
         auditionBand(traceIndex_);
     }
     else
     {
         graphSurface_.setTraceFrequency(0.0);
+        repaint();
         announceTransferResult("Trace Curve off", false);
     }
 }
@@ -1080,13 +1107,16 @@ void ToneTraceEditor::updateCurveReadout(double frequencyHz, bool bandReadout, b
         const auto index = static_cast<std::size_t>(traceIndex_);
         const auto finalDb = processor_.bandValueDb(index);
         text = "Band " + juce::String(traceIndex_ + 1) + " of " + juce::String(processor_.bandCount())
-            + ", " + juce::String(frequencyHz, 0) + " Hz, Final " + juce::String(finalDb, 3) + " dB";
+            + ", " + juce::String(frequencyHz, 3) + " Hz, Final " + juce::String(finalDb, 3) + " dB";
         if (processor_.profileActive())
         {
             const double automatic = processor_.bandAutomaticDb(index);
             text += " (match " + juce::String(automatic, 3) + " dB, trim " + juce::String(finalDb - automatic, 3) + " dB)";
         }
-        else text += "; manual graphic EQ, no learned correction";
+        else text += ", manual graphic EQ, no learned correction";
+        if (graphSettings_.rangeHighHz > graphSettings_.rangeLowHz)
+            text += " | Output " + juce::String(tonetrace::ui::displayedCorrectionDb(
+                graphSnapshot_.get(), graphSettings_, graphMaximumDb_, frequencyHz), 3) + " dB";
     }
     else if (const auto* snapshot = graphSnapshot_.get(); snapshot != nullptr)
     {
@@ -1172,6 +1202,11 @@ void ToneTraceEditor::jumpFrequency()
         announceTransferResult("Enter a positive frequency, for example 1000 Hz or 1k.", true);
         return;
     }
+    selectNearestFrequency(hz);
+}
+
+void ToneTraceEditor::selectNearestFrequency(double hz)
+{
     const auto state = processor_.bandDisplayState();
     const auto& grid = state.frequenciesHz;
     if (grid.empty()) return;
@@ -1267,6 +1302,11 @@ void ToneTraceEditor::moveBandFocus(std::size_t band, int delta)
 bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* origin)
 {
     if (isCurrentlyBlockedByAnotherModalComponent()) return false;
+    if (origin == this)
+    {
+        auto* focus = juce::Component::getCurrentlyFocusedComponent();
+        if (focus && isParentOf(focus)) origin = focus;
+    }
     if (exactEditor_ && exactEditor_->isVisible())
     {
         if (key.getKeyCode() != juce::KeyPress::tabKey || key.getModifiers().isAltDown()) return false;
@@ -1292,6 +1332,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
                     ? "Solo on, " + juce::String(displayedSolo_.range.low, 1) + " to "
                         + juce::String(displayedSolo_.range.high, 1) + " Hz."
                     : juce::String("Solo off."), false);
+                refreshTrace();
                 return true;
             case 'L':
                 if (displayedSolo_.range.active()) lock_.setToggleState(!lock_.getToggleState(), juce::sendNotificationSync);
@@ -1303,6 +1344,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
                 const bool bypass = !processor_.toggleValue(i);
                 toggleControls_[i]->onUserToggle(bypass);
                 announceTransferResult(bypass ? "Bypass on" : "Bypass off", false);
+                refreshTrace();
                 return true;
             }
             case 'R':
@@ -1325,7 +1367,8 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         }
     }
     if (code == 'T' || code == 't' || code == juce::KeyPress::F2Key) { toggleTrace(); return true; }
-    if (!traceButton_.getToggleState() || dynamic_cast<juce::TextEditor*>(origin) != nullptr
+    if ((origin && origin->getExplicitFocusOrder() == 1)
+        || !traceButton_.getToggleState() || dynamic_cast<juce::TextEditor*>(origin) != nullptr
         || dynamic_cast<juce::ComboBox*>(origin) != nullptr
         || dynamic_cast<juce::Slider*>(origin) != nullptr) return false;
     const auto index = static_cast<std::size_t>(juce::jlimit(0, processor_.bandCount() - 1, traceIndex_));
@@ -1333,6 +1376,11 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
     if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
     {
         traceIndex_ = juce::jlimit(0, processor_.bandCount() - 1, traceIndex_ + (code == juce::KeyPress::leftKey ? -1 : 1));
+        if (pageSelector_.selectedPage() >= 2)
+        {
+            moveBandFocus(static_cast<std::size_t>(traceIndex_), 0);
+            return true;
+        }
         auditionBand(traceIndex_);
     }
     else if (code == juce::KeyPress::upKey || code == juce::KeyPress::downKey)
@@ -1346,6 +1394,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
     const double hz = processor_.bandFrequencyHz(static_cast<std::size_t>(traceIndex_));
     updateCurveReadout(hz, true, true);
     graphSurface_.setTraceFrequency(hz);
+    repaint(controlsPanelBounds_);
     triggerAsyncUpdate();
     return true;
 }
@@ -1431,7 +1480,8 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
     const int oldSelected = juce::jmax(0, pageSelector_.selectedPage());
     int selectedPage = juce::jmin(oldSelected, 1 + bandPageCount_);
     std::size_t remappedBand = focusedBand;
-    if (hadBandFocus && !bandControls_.empty())
+    const bool keepTraceVisible = traceButton_.getToggleState() && oldSelected >= 2;
+    if ((hadBandFocus || keepTraceVisible) && !bandControls_.empty())
     {
         if (oldResolution == 1) remappedBand = static_cast<std::size_t>(resolution / 2);
         if (oldResolution > 1 && resolution > 1)
@@ -1439,6 +1489,7 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
                 static_cast<double>(focusedBand) * static_cast<double>(resolution - 1)
                 / static_cast<double>(oldResolution - 1)));
         remappedBand = std::min(remappedBand, bandControls_.size() - 1);
+        if (!hadBandFocus) remappedBand = static_cast<std::size_t>(traceIndex_);
 
         int firstBand = 0;
         for (int page = 0; page < bandPageCount_; ++page)
@@ -1556,8 +1607,9 @@ void ToneTraceEditor::syncSolo()
             + (selection.count == 1 ? " band " : " bands ") + juce::String(selection.first + 1)
             + (selection.count == 1 ? juce::String{} : " to " + juce::String(selection.first + selection.count))
             + "  |  " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz"
-        : juce::String("Capture a Reference. Learn a Target. Refine the correction.");
-    subtitle_.setText(r.active() ? label + "  |  Affects renders" : label, juce::dontSendNotification);
+        : juce::String{};
+    if (r.active()) subtitle_.setText(label + "  |  Affects renders", juce::dontSendNotification);
+    else updateStatusField();
     subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
     solo_.setDescription(r.active() ? label + ". Switch off for the full mix. Shortcut S."
                                    : "Listen to the focused band or the selected band page. Shortcut S.");
@@ -1569,7 +1621,9 @@ void ToneTraceEditor::handlePageChanged(int pageIndex, bool userInitiated)
 {
     updatePageVisibility();
     if (pageIndex >= 2) updateBandControls();
-    if (userInitiated) clearExactEntryError();
+    if (userInitiated || pageIndex != errorPage_) clearExactEntryError();
+    updateStatusField();
+    repaint();
     if (userInitiated && pageIndex >= 2)
     {
         if (traceButton_.getToggleState())
@@ -2107,7 +2161,8 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key)
 {
     if (keyPressed(key, this)) return true;
     const auto modifiers = key.getModifiers();
-    if (!exactEditor_ && key.getKeyCode() == juce::KeyPress::tabKey && modifiers.isCtrlDown()
+    if (!exactEditor_ && !isCurrentlyBlockedByAnotherModalComponent()
+        && key.getKeyCode() == juce::KeyPress::tabKey && modifiers.isCtrlDown()
         && !modifiers.isAltDown())
         return pageSelector_.selectRelativeFromUser(modifiers.isShiftDown() ? -1 : 1);
 
@@ -2123,6 +2178,25 @@ void ToneTraceEditor::paint(juce::Graphics& g)
     g.fillRoundedRectangle(controlsPanelBounds_.toFloat(), spacing::cornerRadius);
     g.setColour(colour::border);
     g.drawRoundedRectangle(controlsPanelBounds_.toFloat().reduced(0.5f), spacing::cornerRadius, 1.0f);
+
+    if (pageSelector_.selectedPage() == 1)
+    {
+        const auto title = outputHeading_.getBounds();
+        g.setColour(colour::border);
+        g.drawHorizontalLine(title.getCentreY(), float(title.getX() + 72), float(title.getRight()));
+    }
+    const auto index = static_cast<std::size_t>(traceIndex_);
+    if (traceButton_.getToggleState() && index < bandFrequencyLabels_.size()
+        && bandFrequencyLabels_[index]->isVisible())
+    {
+        const auto column = bandFrequencyLabels_[index]->getBounds()
+            .getUnion(bandValueLabels_[index]->getBounds()).toFloat();
+        g.setColour(colour::accent.withAlpha(0.14f));
+        g.fillRoundedRectangle(column, 5.0f);
+        g.setColour(colour::accentStrong);
+        g.drawRoundedRectangle(column.reduced(0.6f), 5.0f, 1.2f);
+        g.fillRoundedRectangle(column.withHeight(3).reduced(8, 0), 1.5f);
+    }
 }
 
 void ToneTraceEditor::resized()
@@ -2181,7 +2255,7 @@ void ToneTraceEditor::resized()
 
     if (pageIndex != 0)
     {
-        auto status = controls.removeFromBottom(34);
+        auto status = controls.removeFromBottom(36);
         statusLabel_.setBounds(status.removeFromLeft(145));
         statusField_.setBounds(status);
         controls.removeFromBottom(rowGap);
