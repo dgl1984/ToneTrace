@@ -105,7 +105,7 @@ To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in 
 
 The editor has three kinds of pages:
 
-- **Capture and transfer:** Match Mode, the four workflow buttons, Status, Curve Description, Import, and Export.
+- **Capture and transfer:** Match Mode, the Select mode workflow menu, Status, Curve Description, Import, and Export.
 - **Correction controls:** the settings used to shape and level the Correction.
 - **Bands:** individual frequency adjustments, with a Correction Resolution control on each page.
 
@@ -143,6 +143,8 @@ On **Capture and transfer**, choose **Match Mode** before you start playback. A 
 
 ### 2. Learn the Reference
 
+Open **Select mode**. A new instance displays **Graphic EQ** and can be used immediately without a capture. Use the arrow keys to choose a workflow command and Return to activate it, or Escape to dismiss. Unavailable commands are disabled. Match Mode controls how the material is analyzed.
+
 Choose **Learn Reference**, then play the Reference recording. Read Status as audio is collected. Once it says **Reference capture ready**, you can continue.
 
 In standard modes, Tone Trace can use up to about 30 seconds of audio. You can move on as soon as the Reference is ready. Silence and very quiet gaps may not count toward Capture Time.
@@ -163,7 +165,7 @@ Play the Target and listen. Press **B** to toggle **Bypass** and compare the ori
 
 ### 5. Freeze the Correction
 
-Choose **Freeze Correction** when you are satisfied. The Correction stays active and you can still edit it. Preview and Frozen playback use no lookahead and report zero samples of plug-in latency.
+Choose **Freeze Correction** when you are satisfied. Select mode now displays **Graphic EQ (learned curve)**. The Correction stays active and you can still edit it. Preview and Frozen playback use no lookahead and report zero samples of plug-in latency.
 
 Save your project to retain the Correction and your edits. You can also [export a Reference, Target, Model or impulse response](#saving-and-reusing-curves).
 
@@ -572,7 +574,7 @@ You can automate **Correction Gain**, **Enable Emergency Clip Guard**, **Emergen
 
 **Maximum Correction**, **Strength**, **frequency range (Low and High)**, **Q / Sharpness**, and **Full Correction Range** can also be automated and adjusted through REAPER/OSARA. Tone Trace recalculates the Correction when you change them, without restarting capture. You may hear a short delay before the new setting takes effect. If you make several changes quickly, Tone Trace may apply only the latest setting. These controls do not provide sample-accurate automation. For offline rendering, use static Correction settings and wait for the Correction to finish updating before rendering or exporting.
 
-In a host’s generic controls, **Workflow Step** reaches the same capture commands as the editor buttons. Correct requires a usable Target, and Freeze requires an available correction. Read **Workflow Status** for feedback after a request.
+In a host’s generic controls, **Workflow Step** reaches the same capture commands as the Select mode menu. Correct requires a usable Target, and Freeze requires an available correction. Read **Workflow Status** for feedback after a request.
 
 **Match Mode**, **Resolution**, and **Workflow Step** remain non-automatable. Set them by hand: they change capture interpretation, resample manual band edits, or run capture/analysis/reset commands. Check existing automation lanes for these controls when opening older projects.
 

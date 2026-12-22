@@ -110,6 +110,7 @@ public:
 
     void setWorkflowFromUi(int step);
     [[nodiscard]] int workflowStep() const noexcept;
+    [[nodiscard]] tonetrace::capture::WorkflowPhase workflowPhase() const noexcept { return phase_.load(std::memory_order_acquire); }
     [[nodiscard]] int statusCode() const noexcept;
     [[nodiscard]] int lastCommandCode() const noexcept;
     [[nodiscard]] double captureSeconds() const noexcept;

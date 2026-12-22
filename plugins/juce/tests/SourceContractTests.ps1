@@ -176,14 +176,9 @@ Require-Text $editor 'removeChildComponent(exactEditor_.get());' 'Exact editor m
 Require-Text $editor 'tonetrace::platform::announce' 'Invalid exact input must announce through assistive technology.'
 
 # Workflow UI is real and screen-reader reachable.
-Require-Text $editorHeader 'ToneTraceCommandButton captureReferenceButton_' 'Capture Reference button missing.'
-Require-Text $editorHeader 'ToneTraceCommandButton learnTargetButton_' 'Learn Target button missing.'
-Require-Text $editorHeader 'ToneTraceCommandButton correctTargetButton_' 'Correct Target button missing.'
-Require-Text $editorHeader 'ToneTraceCommandButton freezeCorrectionButton_' 'Freeze Correction button missing.'
-Require-Text $editor 'processor_.setWorkflowFromUi(3);' 'Correct Target must use the single Workflow path.'
-Require-Text $editor 'processor_.setWorkflowFromUi(4);' 'Freeze Correction must use the single Workflow path.'
-Require-Text $editor 'correctTargetButton_.setExplicitFocusOrder' 'Correct Target must be in normal Tab order.'
-Require-Text $editor 'freezeCorrectionButton_.setExplicitFocusOrder' 'Freeze Correction must be in normal Tab order.'
+Require-Text $editorHeader 'ToneTraceCommandButton selectModeButton_' 'Workflow menu button missing.'
+Require-Text $editor 'safe->processor_.setWorkflowFromUi(command)' 'Workflow menu commands must use the shared processor path.'
+Require-Text $editor 'selectModeButton_.setExplicitFocusOrder' 'Workflow menu must be in normal Tab order.'
 Require-Text $editor 'statusField_.hasKeyboardFocus(true)' 'Rapid telemetry updates must pause while status is being read.'
 
 # Released notification controls use the same reusable JUCE paths.

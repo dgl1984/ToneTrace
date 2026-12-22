@@ -35,7 +35,7 @@ void testEditorAudit()
             if (button->getButtonText() == "Options...") options = button;
             if (button->getButtonText() == "Trace Curve") trace = button;
             if (button->getButtonText() == "Solo selected band") solo = button;
-            if (button->getButtonText() == "Learn Reference") workflow = button;
+            if (button->getButtonText().startsWith("Select mode - ")) workflow = button;
         }
     }
     require(gain && options && status && readout && trace && solo && help && workflow, "missing editor audit control");
@@ -155,5 +155,22 @@ void testEditorAudit()
         require(band->hasKeyboardFocus(true) && near(processor.bandValueDb(2), edited ? -1 : background),
                 "band commit lost focus or overwrote background change");
     }
+    editor.setSnapshotPage(1);
+    workflow->grabKeyboardFocus();
+    require(workflow->getTitle() == "Select mode - Graphic EQ", "manual EQ workflow label");
+    key(Key::returnKey);
+    auto* menu = juce::Component::getCurrentlyModalComponent();
+    require(menu && editor.isParentOf(menu), "workflow popup did not open");
+    menu->keyPressed(Key(Key::escapeKey));
+    pump();
+    require(workflow->hasKeyboardFocus(true) && !processor.captureActive(), "menu cancel changed focus or workflow");
+    key(Key::returnKey);
+    menu = juce::Component::getCurrentlyModalComponent();
+    require(menu && menu->keyPressed(Key(Key::returnKey)), "workflow menu activation failed");
+    pump();
+    require(processor.workflowStep() == 1 && workflow->hasKeyboardFocus(true), "Learn Reference failed from popup");
+    require(processor.importModel(flatFrozenModel()).ok, "workflow learned model setup");
+    pump();
+    require(workflow->getTitle() == "Select mode - Graphic EQ (learned curve)", "learned mode accessible title");
     std::cout << "PASS native editor audit, exact transactions, Solo, selection and Trace dispatch\n";
 }

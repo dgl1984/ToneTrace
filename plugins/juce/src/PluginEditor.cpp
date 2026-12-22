@@ -311,18 +311,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     : AudioProcessorEditor(&processor),
       processor_(processor),
       pageSelector_(*this),
-      captureReferenceButton_(
-          "Learn Reference",
-          "Start or restart Reference capture. Only accepted audio counts toward Capture Time."),
-      learnTargetButton_(
-          "Learn Target",
-          "Save a usable Reference and begin learning the Target. If the Reference is not ready, Tone Trace keeps capturing it and reports that more audio is needed."),
-      correctTargetButton_(
-          "Correct Target",
-          "Analyze the captured Reference and Target with the released Tone Trace 1.0.5 match engine and begin Preview correction."),
-      freezeCorrectionButton_(
-          "Freeze Correction",
-          "Freeze the current validated correction. Capture is stopped; retained spectra remain available for later Match Mode reinterpretation."),
+      selectModeButton_("Select mode - Graphic EQ", "Open the capture workflow menu. Use arrow keys to choose a command and Return to activate it."),
       statusField_(
           "Workflow status and progress",
           "Read-only workflow status, last action, accepted-audio time, confidence, and curve drift.",
@@ -464,19 +453,10 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     configureDecorativeLabel(outputHeading_, true);
     addAndMakeVisible(outputHeading_);
 
-    for (auto* button : { &captureReferenceButton_, &learnTargetButton_,
-                          &correctTargetButton_, &freezeCorrectionButton_ })
-    {
-        button->setColour(juce::TextButton::buttonColourId, colour::panelRaised);
-        button->setColour(juce::TextButton::buttonOnColourId, colour::accent);
-        button->setColour(juce::TextButton::textColourOffId, colour::text);
-        button->setColour(juce::TextButton::textColourOnId, colour::background);
-        addAndMakeVisible(*button);
-    }
-    captureReferenceButton_.onCommand = [this] { processor_.setWorkflowFromUi(1); };
-    learnTargetButton_.onCommand = [this] { processor_.setWorkflowFromUi(2); };
-    correctTargetButton_.onCommand = [this] { processor_.setWorkflowFromUi(3); };
-    freezeCorrectionButton_.onCommand = [this] { processor_.setWorkflowFromUi(4); };
+    selectModeButton_.setColour(juce::TextButton::buttonColourId, colour::panelRaised);
+    selectModeButton_.setColour(juce::TextButton::textColourOffId, colour::text);
+    selectModeButton_.onCommand = [this] { showWorkflowMenu(); };
+    addAndMakeVisible(selectModeButton_);
 
     optionsButton_.setAccessible(true);
     optionsButton_.setWantsKeyboardFocus(true);
@@ -663,10 +643,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     curveReadout_.setExplicitFocusOrder(focusOrder++);
     traceButton_.setExplicitFocusOrder(focusOrder++);
     matchModeControl_->setExplicitFocusOrder(focusOrder++);
-    captureReferenceButton_.setExplicitFocusOrder(focusOrder++);
-    learnTargetButton_.setExplicitFocusOrder(focusOrder++);
-    correctTargetButton_.setExplicitFocusOrder(focusOrder++);
-    freezeCorrectionButton_.setExplicitFocusOrder(focusOrder++);
+    selectModeButton_.setExplicitFocusOrder(focusOrder++);
     for (const auto index : correctionOrder)
     {
         continuousControls_[index]->setExplicitFocusOrder(focusOrder++);
@@ -772,16 +749,18 @@ void ToneTraceEditor::updateStatusField(bool soloChanged)
     const auto notice = processor_.correctionNotice();
     const bool semanticChange = status != lastRenderedStatus_ || command != lastRenderedCommand_
         || notice != lastRenderedNotice_;
-    const int step = processor_.workflowStep();
-    const bool busy = processor_.analysisBusy();
-    const int next = busy ? 0 : step == 0 ? 1 : step == 1 && processor_.referenceReady() ? 2
-        : step == 2 && processor_.targetReady() ? 3 : step == 3 && processor_.profileActive() ? 4 : 0;
-    int buttonStep = 1;
-    for (auto* button : { &captureReferenceButton_, &learnTargetButton_, &correctTargetButton_, &freezeCorrectionButton_ })
+    using Phase = tonetrace::capture::WorkflowPhase;
+    const auto phase = processor_.workflowPhase();
+    const auto mode = phase == Phase::CapturingReference ? "Learning Reference"
+                    : phase == Phase::CapturingTarget ? "Learning Target"
+                    : phase == Phase::Preview ? (processor_.analysisBusy() ? "Analyzing" : "Preview correction")
+                    : processor_.profileActive() ? "Graphic EQ (learned curve)" : "Graphic EQ";
+    const auto label = juce::String("Select mode - ") + mode;
+    if (selectModeButton_.getButtonText() != label)
     {
-        const bool recommended = buttonStep++ == next;
-        button->setColour(juce::TextButton::buttonColourId, recommended ? tonetrace::ui::colour::accent : tonetrace::ui::colour::panelRaised);
-        button->setColour(juce::TextButton::textColourOffId, recommended ? tonetrace::ui::colour::background : tonetrace::ui::colour::text);
+        selectModeButton_.setButtonText(label);
+        selectModeButton_.setTitle(label);
+        selectModeButton_.setName(label);
     }
     const auto state = juce::String(tonetrace::capture::statusText(static_cast<tonetrace::capture::Status>(status)));
     if (!displayedSolo_.range.active())
@@ -1671,7 +1650,7 @@ void ToneTraceEditor::updatePageVisibility()
     curveDescriptionLabel_.setVisible(capturePage);
     copyDescriptionButton_.setVisible(capturePage);
     controlsHeading_.setVisible(capturePage);
-    for (auto* button : { &captureReferenceButton_, &learnTargetButton_, &correctTargetButton_, &freezeCorrectionButton_ }) button->setVisible(capturePage);
+    selectModeButton_.setVisible(capturePage);
     matchModeLabel_.setVisible(capturePage); matchModeControl_->setVisible(capturePage);
     outputHeading_.setVisible(correctionPage);
     transferHeading_.setVisible(capturePage);
@@ -1856,6 +1835,36 @@ void ToneTraceEditor::showExportMenu()
                 default: break;
             }
         });
+}
+
+void ToneTraceEditor::showWorkflowMenu()
+{
+    using Phase = tonetrace::capture::WorkflowPhase;
+    const auto phase = processor_.workflowPhase();
+    const bool idle = !processor_.analysisBusy();
+    const bool learn = idle && processor_.referenceReady();
+    const bool correct = idle && phase == Phase::CapturingTarget && processor_.targetReady();
+    const bool freeze = idle && phase == Phase::Preview && processor_.profileActive();
+    juce::PopupMenu menu;
+    menu.addItem(1, "Learn Reference", idle);
+    menu.addItem(2, "Learn Target", learn);
+    menu.addItem(3, "Correct Target", correct);
+    menu.addItem(4, "Freeze Correction", freeze);
+    const int next = freeze ? 4 : correct ? 3 : learn ? 2 : 1;
+    const auto options = juce::PopupMenu::Options()
+        .withTargetComponent(&selectModeButton_)
+        .withParentComponent(this)
+        .withInitiallySelectedItem(next)
+        .withDeletionCheck(*this);
+    const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
+    menu.showMenuAsync(options, [safe](int command)
+    {
+        if (safe == nullptr) return;
+        if (command >= 1 && command <= 4)
+            safe->processor_.setWorkflowFromUi(command);
+        if (safe->selectModeButton_.isShowing())
+            safe->selectModeButton_.grabKeyboardFocus();
+    });
 }
 
 void ToneTraceEditor::showImportMenu()
@@ -2252,7 +2261,9 @@ void ToneTraceEditor::resized()
     const bool compact = getHeight() < 740;
     const int rowHeight = compact ? 28 : 34;
     const int rowGap = 4;
-    controlsPanelBounds_ = area.removeFromBottom(std::min(440, std::max(340, area.getHeight() * 2 / 3)));
+    const int pageIndex = juce::jmax(0, pageSelector_.selectedPage());
+    const int panelHeight = std::clamp(area.getHeight() * 2 / 3, 340, 440);
+    controlsPanelBounds_ = area.removeFromBottom(panelHeight - (pageIndex == 0 ? rowHeight + rowGap : 0));
     area.removeFromBottom(10);
     graphPanelBounds_ = area;
     graphSurface_.setBounds(graphPanelBounds_);
@@ -2263,7 +2274,6 @@ void ToneTraceEditor::resized()
         exactEntryError_.setBounds(controls.removeFromTop(compact ? 26 : 34));
         controls.removeFromTop(4);
     }
-    const int pageIndex = juce::jmax(0, pageSelector_.selectedPage());
 
     if (pageIndex != 0)
     {
@@ -2284,18 +2294,7 @@ void ToneTraceEditor::resized()
         row.removeFromLeft(rowGap);
         matchModeControl_->setBounds(row);
         controls.removeFromTop(rowGap);
-        row = controls.removeFromTop(rowHeight);
-        auto leftButton = row.removeFromLeft((row.getWidth() - rowGap) / 2);
-        row.removeFromLeft(rowGap);
-        captureReferenceButton_.setBounds(leftButton);
-        learnTargetButton_.setBounds(row);
-        controls.removeFromTop(rowGap);
-
-        row = controls.removeFromTop(rowHeight);
-        leftButton = row.removeFromLeft((row.getWidth() - rowGap) / 2);
-        row.removeFromLeft(rowGap);
-        correctTargetButton_.setBounds(leftButton);
-        freezeCorrectionButton_.setBounds(row);
+        selectModeButton_.setBounds(controls.removeFromTop(rowHeight));
         controls.removeFromTop(rowGap);
 
         transferHeading_.setBounds(controls.removeFromTop(22));

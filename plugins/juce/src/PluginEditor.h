@@ -92,6 +92,7 @@ private:
     void clearExactEntryError();
     void showExactEntryError(const ToneTraceParameterSlider& target);
     void showBandExactEntryError(const ToneTraceBandSlider& target);
+    void showWorkflowMenu();
     void showExportMenu();
     void showImportMenu();
     void chooseExport(int kind);
@@ -152,10 +153,7 @@ private:
     int traceIndex_ = 0;
     juce::Label controlsHeading_;
     juce::Label outputHeading_;
-    ToneTraceCommandButton captureReferenceButton_;
-    ToneTraceCommandButton learnTargetButton_;
-    ToneTraceCommandButton correctTargetButton_;
-    ToneTraceCommandButton freezeCorrectionButton_;
+    ToneTraceCommandButton selectModeButton_;
     juce::TextButton optionsButton_ { "Options..." };
     juce::Label matchModeLabel_;
     std::unique_ptr<ToneTraceChoiceControl> matchModeControl_;
