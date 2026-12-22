@@ -4,12 +4,9 @@ The Windows VST3 and CLAP formats share one editor and the unchanged released
 1.0.5 DSP engine. Default size is 960x780; minimum is 720x640. Compact layouts
 reduce spacing and row height without shrinking the type. Bypass is the same
 accessible control on every page, beside Options in the global focus order. The header
-also shows workflow status and output gain. The recommended ready workflow
-action receives visual emphasis; other commands retain their accessible names
-and explanatory behavior.
+also shows workflow status and output gain. Select mode follows the page selector in the Capture tab order. Press M from any page to open the same workflow menu.
 
-Capture starts with Match Mode, then the four workflow actions, status,
-transfers and Curve Description. Status is reachable on every page. Correction
+Capture starts with Select mode followed by Match Mode. The menu offers Learn Reference, Learn Target, Correct Target and Freeze Correction as their prerequisites become available. The page also provides status, transfers and Curve Description. Status is reachable on every page. Correction
 groups Gain, the guard switch and its dBFS ceiling under Output. Bands use balanced groups of at most ten faders,
 with frequency labels, a neutral-position mark, and exact dB values. Resolution
 remains available on Bands pages. Bypass is always in the header. When tabs

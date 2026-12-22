@@ -73,7 +73,8 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 | C | Jump to the band with the greatest negative cut. |
 | I | Export an impulse response. If solo is on, choose **Soloed IR**, **Full IR** or **Cancel**. |
 | E | Export a Model, including manual EQ. |
-| M | Import a Model. |
+| M | Open Select mode from any editor page. |
+| Shift+M | Import a Model. |
 | O | Open Options. |
 | H | Open keyboard help. |
 | T | Toggle Trace Curve. |
@@ -105,7 +106,7 @@ To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in 
 
 The editor has three kinds of pages:
 
-- **Capture and transfer:** Match Mode, the Select mode workflow menu, Status, Curve Description, Import, and Export.
+- **Capture and transfer:** the Select mode workflow menu, Match Mode, Status, Curve Description, Import, and Export.
 - **Correction controls:** the settings used to shape and level the Correction.
 - **Bands:** individual frequency adjustments, with a Correction Resolution control on each page.
 
@@ -143,7 +144,7 @@ On **Capture and transfer**, choose **Match Mode** before you start playback. A 
 
 ### 2. Learn the Reference
 
-Open **Select mode**. A new instance displays **Graphic EQ** and can be used immediately without a capture. Use the arrow keys to choose a workflow command and Return to activate it, or Escape to dismiss. Unavailable commands are disabled. Match Mode controls how the material is analyzed.
+Press **M** to open **Select mode**. On Capture and transfer, it is also the first Tab stop after the page selector. A new instance displays **Graphic EQ** and can be used immediately without a capture. Use the arrow keys to choose a workflow command and Return to activate it, or Escape to dismiss. Unavailable commands are disabled. Match Mode controls how the material is analyzed.
 
 Choose **Learn Reference**, then play the Reference recording. Read Status as audio is collected. Once it says **Reference capture ready**, you can continue.
 
@@ -516,7 +517,7 @@ You can also export an IR before learning a match when you have created a curve 
 
 After moving a band or adjusting Correction Gain without a learned match, press **E** or choose **Export → Correction Model**. Save the `.ttm` file. Tone Trace includes the band settings and gain automatically. There is no learned curve to choose from.
 
-Press **M** to import the file. This replaces the current match and edits. Save any captures you want to keep first. The restored bands remain editable. Manual EQ uses the version 2 Model format. Tone Trace 1.3 and earlier cannot open it. For older versions, export a WAV impulse response for use in a convolution processor.
+Press **Shift+M** to import the file. This replaces the current match and edits. Save any captures you want to keep first. The restored bands remain editable. Manual EQ uses the version 2 Model format. Tone Trace 1.3 and earlier cannot open it. For older versions, export a WAV impulse response for use in a convolution processor.
 
 ### A Model with your edits
 

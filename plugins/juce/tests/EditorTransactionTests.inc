@@ -88,7 +88,7 @@ void testEditorAudit()
             auto* focus = juce::Component::getCurrentlyFocusedComponent();
             require(focus && gain->isVisible()
                     && (action == Exit::tab ? focus->getTitle() == "Enable Emergency Clip Guard"
-                      : action == Exit::backTab ? focus->getTitle() == "Correction Resolution"
+                      : action == Exit::backTab ? focus->getTitle() == "Correction Q / Sharpness"
                       : action == Exit::blur ? focus == options : focus == gain),
                     "exact editor exit lost navigation");
         }
@@ -157,6 +157,11 @@ void testEditorAudit()
     }
     editor.setSnapshotPage(1);
     workflow->grabKeyboardFocus();
+    key(Key::tabKey, Mods::shiftModifier);
+    auto* page = juce::Component::getCurrentlyFocusedComponent();
+    require(page && page->getExplicitFocusOrder() == 1, "Shift+Tab from Select mode must reach the page selector");
+    key(Key::tabKey);
+    require(workflow->hasKeyboardFocus(true), "Tab from the Capture selector must reach Select mode");
     require(workflow->getTitle() == "Select mode - Graphic EQ", "manual EQ workflow label");
    #if JUCE_WINDOWS
     const auto ownerThread = GetCurrentThreadId();
@@ -195,15 +200,19 @@ void testEditorAudit()
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             require(!IsWindow(popup), "Windows workflow menu ignored keyboard input");
         });
-        key(Key::returnKey);
+        key(accept ? Key::returnKey : 'M');
         keyboard.join();
         pump();
     };
+    editor.setSnapshotPage(3);
+    band->grabKeyboardFocus();
     exerciseMenu(false);
     require(workflow->hasKeyboardFocus(true) && !processor.captureActive(), "menu cancel changed focus or workflow");
     exerciseMenu(true);
    #else
-    key(Key::returnKey);
+    editor.setSnapshotPage(3);
+    band->grabKeyboardFocus();
+    key('M');
     auto* menu = juce::Component::getCurrentlyModalComponent();
     require(menu && menu->getPeer(), "workflow popup did not open");
     require(menu->getPeer()->handleKeyPress(Key(Key::escapeKey)), "workflow menu ignored Escape");

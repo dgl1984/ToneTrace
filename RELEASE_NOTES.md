@@ -26,7 +26,7 @@ With audio playing, press **S** to solo a band or a Bands page. Press **L** to l
 
 ## Saving manual EQ
 
-You can now save and reopen a manual EQ without capturing a Reference or Target. Press **E** to export a Model and **M** to import it. The individual bands remain editable.
+You can now save and reopen a manual EQ without capturing a Reference or Target. Press **E** to export a Model and **Shift+M** to import it. Press **M** to open Select mode. The individual bands remain editable.
 
 See [Terms used in the manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#terms-used-in-this-manual) for the definitions of Reference, Target, Correction and Model.
 

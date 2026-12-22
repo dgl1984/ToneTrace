@@ -27,10 +27,11 @@ namespace
 constexpr auto soloWarning = "Solo affects playback and rendering.";
 constexpr auto soloDescription = "Listen to the focused band or the selected band page.";
 
+// The correction sliders are registered with the host in this catalog order.
 constexpr std::size_t correctionOrder[] {
-    tonetrace::product::kCorrectionStrengthIndex, tonetrace::product::kCorrectionSharpnessIndex,
-    tonetrace::product::kCorrectionRangeLowIndex, tonetrace::product::kCorrectionRangeHighIndex,
-    tonetrace::product::kMaximumCorrectionIndex, tonetrace::product::kCorrectionResolutionIndex,
+    tonetrace::product::kMaximumCorrectionIndex, tonetrace::product::kCorrectionStrengthIndex,
+    tonetrace::product::kCorrectionResolutionIndex, tonetrace::product::kCorrectionRangeLowIndex,
+    tonetrace::product::kCorrectionRangeHighIndex, tonetrace::product::kCorrectionSharpnessIndex,
     tonetrace::product::kCorrectionGainIndex, tonetrace::product::kEmergencyClipGuardIndex
 };
 
@@ -73,7 +74,7 @@ public:
             "FILES AND SETTINGS\n"
             "I    Export impulse response\n"
             "E    Export correction model or manual EQ\n"
-            "M    Import model\n"
+            "M    Select mode\nShift+M    Import model\n"
             "O    Options\n"
             "H    Keyboard help\n\n"
             "BAND CONTROLS\n"
@@ -319,7 +320,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     : AudioProcessorEditor(&processor),
       processor_(processor),
       pageSelector_(*this),
-      selectModeButton_("Select mode - Graphic EQ", "Open the capture workflow menu. Use arrow keys to choose a command and Return to activate it."),
+      selectModeButton_("Select mode - Graphic EQ", "Open the capture workflow menu. Shortcut M. Use arrow keys to choose a command and Return to activate it."),
       statusField_(
           "Workflow status and progress",
           "Read-only workflow status, last action, accepted-audio time, confidence, and curve drift.",
@@ -637,6 +638,8 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     // trapping focus inside the VST3 editor.
     int focusOrder = 1;
     ++focusOrder; // focus order 1 belongs to the selected page selector button (roving focus).
+    selectModeButton_.setExplicitFocusOrder(focusOrder++);
+    matchModeControl_->setExplicitFocusOrder(focusOrder++);
     solo_.setExplicitFocusOrder(focusOrder++);
     lock_.setExplicitFocusOrder(focusOrder++);
     toggleControls_[kBypassIndex]->setExplicitFocusOrder(focusOrder++);
@@ -650,8 +653,6 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     help_.setExplicitFocusOrder(focusOrder++);
     curveReadout_.setExplicitFocusOrder(focusOrder++);
     traceButton_.setExplicitFocusOrder(focusOrder++);
-    matchModeControl_->setExplicitFocusOrder(focusOrder++);
-    selectModeButton_.setExplicitFocusOrder(focusOrder++);
     for (const auto index : correctionOrder)
     {
         continuousControls_[index]->setExplicitFocusOrder(focusOrder++);
@@ -1309,6 +1310,11 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         if (frequency_.hasKeyboardFocus(true) || origin == &frequency_) return false;
     }
     const int code = key.getKeyCode();
+    if (mods.isShiftDown() && (code == 'M' || code == 'm'))
+    {
+        chooseImport(2);
+        return true;
+    }
     if (!key.getModifiers().isShiftDown())
     {
         switch (juce::CharacterFunctions::toUpperCase(static_cast<juce::juce_wchar>(code)))
@@ -1343,7 +1349,12 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
             case 'C': jumpExtreme(false); return true;
             case 'I': chooseExport(0); return true;
             case 'E': chooseExport(3); return true;
-            case 'M': chooseImport(2); return true;
+            case 'M':
+                pageSelector_.selectPageProgrammatically(0);
+                resized();
+                selectModeButton_.grabKeyboardFocus();
+                showWorkflowMenu();
+                return true;
             case 'O': showOptionsDialog(); return true;
             case 'H': showKeyboardHelp(); return true;
         }
@@ -2311,14 +2322,13 @@ void ToneTraceEditor::resized()
     {
         controlsHeading_.setBounds(controls.removeFromTop(24));
         controls.removeFromTop(rowGap);
+        selectModeButton_.setBounds(controls.removeFromTop(rowHeight));
+        controls.removeFromTop(rowGap);
         auto row = controls.removeFromTop(rowHeight);
         matchModeLabel_.setBounds(row.removeFromLeft(spacing::labelWidth));
         row.removeFromLeft(rowGap);
         matchModeControl_->setBounds(row);
         controls.removeFromTop(rowGap);
-        selectModeButton_.setBounds(controls.removeFromTop(rowHeight));
-        controls.removeFromTop(rowGap);
-
         transferHeading_.setBounds(controls.removeFromTop(22));
         controls.removeFromTop(4);
         row = controls.removeFromTop(rowHeight);
