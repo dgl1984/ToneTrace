@@ -67,7 +67,7 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override { triggerAsyncUpdate(); }
 
     void updateVisualValueLabels();
-    void updateStatusField();
+    void updateStatusField(bool soloChanged = false);
     void updateGraph();
     bool keyPressed(const juce::KeyPress&, juce::Component*) override;
     void toggleTrace();
@@ -84,6 +84,9 @@ private:
     void updateBandControls();
     void beginExactEntry(ToneTraceParameterSlider& target);
     void beginBandExactEntry(std::size_t bandIndex);
+    void openExactEditor(juce::Slider&, const juce::String& value, const juce::String& description);
+    void syncExactValue(const juce::String&);
+    void closeExactEditor();
     void queueExactFinish(bool apply, bool returnFocus, int direction = 0);
     void finishExactEntry(bool apply, bool returnFocus, int direction = 0);
     void clearExactEntryError();
@@ -92,11 +95,12 @@ private:
     void showExportMenu();
     void showImportMenu();
     void chooseExport(int kind);
-    void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {}, bool withEdits = false);
+    void chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range = {}, bool withEdits = false, bool learnedOnly = false);
     void chooseImport(int kind);
     void showOptionsDialog();
     juce::Component::SafePointer<juce::Component> activeOptions_;
     void timerCallback() override;
+    void queueSpeech(const juce::String& text, bool error);
     juce::String pendingSpeech_;
     bool speechIsError_ = false;
     void announceTransferResult(const juce::String& text, bool error);
@@ -134,6 +138,7 @@ private:
     juce::MessageBoxOptions exportPrompt(bool model);
     void updateTransferAvailability();
     tonetrace::monitor::Selection displayedSolo_{};
+    juce::String soloMessage() const;
     void syncSolo();
     void selectSolo(int first, int count);
     void auditionBand(int index);
@@ -181,6 +186,8 @@ private:
     std::unique_ptr<juce::TextEditor> exactEditor_;
     ToneTraceParameterSlider* exactTarget_ = nullptr;
     ToneTraceBandSlider* bandExactTarget_ = nullptr;
+    juce::String exactInitialText_;
+    bool exactEdited_ = false;
     bool exactFinishQueued_ = false;
     juce::String lastRenderedNotice_;
     int lastRenderedStatus_ = -1;

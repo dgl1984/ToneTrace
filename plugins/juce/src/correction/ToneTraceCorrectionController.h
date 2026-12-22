@@ -2,6 +2,7 @@
 
 #include "tonetrace/tonetrace_realtime.h"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -79,12 +80,14 @@ public:
     // Unlike HeadlessPluginCore::loadProjectState(), this path is safe after
     // processing has begun because it uses commitCandidate()/clearProfile(),
     // preserving the released click-free renderer transition.
-    CorrectionResult restoreProjectState(const std::string& bytes);
+    CorrectionResult restoreProjectState(const std::string& bytes,
+                                         const std::optional<IrRenderSettings>& manual = {});
 
-    [[nodiscard]] std::string saveProjectState() const;
+    [[nodiscard]] std::string saveProjectState(std::optional<IrRenderSettings>* manual = nullptr) const;
     [[nodiscard]] bool hasProfile() const;
     [[nodiscard]] int sampleRate() const noexcept { return sampleRate_; }
-    [[nodiscard]] std::unique_ptr<ProfileSnapshot> snapshotCopy() const;
+    [[nodiscard]] std::unique_ptr<ProfileSnapshot> snapshotCopy(
+        std::optional<IrRenderSettings>* manual = nullptr) const;
     [[nodiscard]] std::optional<SpectrumCapture> inProgressTargetCopy(
         std::uint64_t reportToken = 0) const;
 
@@ -104,7 +107,7 @@ private:
     [[nodiscard]] static CorrectionResult resultFromValidation(const ProfileValidation& validation,
                                                                double confidence = 0.0);
 
-    void refreshCachedStateLocked(); // caller owns controlMutex_
+    void refreshCachedStateLocked(std::optional<IrRenderSettings> manual = {}); // caller owns controlMutex_
     void clearInProgressTarget();
 
     mutable std::mutex controlMutex_; // never acquired by process()
@@ -115,12 +118,14 @@ private:
     // the message thread copy this instead of waiting for a long analysis to
     // release controlMutex_.
     std::unique_ptr<ProfileSnapshot> cachedSnapshot_;
-    bool cachedHasProfile_ = false;
+    // The core stores a manual kernel as Ready. Keep its accepted settings
+    // alongside the cache so readers always get one coherent correction.
+    std::optional<IrRenderSettings> cachedManual_;
     std::optional<SpectrumCapture> inProgressTarget_;
     std::uint64_t analysisReportToken_ = 0; // guarded by analysisCaptureMutex_
     bool analysisCaptureActive_ = false; // guarded by analysisCaptureMutex_
     std::unique_ptr<HeadlessPluginCore> core_;
-    int sampleRate_ = 0;
+    std::atomic<int> sampleRate_ { 0 };
     std::size_t channels_ = 0;
 };
 

@@ -60,9 +60,14 @@ void ToneTraceReadOnlyField::setContent(
 {
     if (getText() != text)
     {
-        const int position = hasKeyboardFocus(false) ? getCaretPosition() : 0;
+        const auto highlighted = hasKeyboardFocus(false) ? getHighlightedRegion() : juce::Range<int>{};
+        const int first = std::min(highlighted.getStart(), text.length());
+        const int last = std::min(highlighted.getEnd(), text.length());
+        const bool backwards = getCaretPosition() == highlighted.getStart();
         setText(text, false);
-        setCaretPosition(std::min(position, text.length()));
+        // JUCE anchors a new selection at the existing caret.
+        setCaretPosition(backwards ? last : first);
+        if (first != last) setHighlightedRegion({ first, last });
     }
     if (announce && text.isNotEmpty() && text != lastAnnouncement_)
     {

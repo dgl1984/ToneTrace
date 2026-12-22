@@ -73,12 +73,8 @@ CorrectionResult CorrectionController::prepare(int sampleRate, std::size_t chann
     if (core_ != nullptr && sampleRate_ == sampleRate && channels_ == channels)
         return { true, ProfileIssue::None, "Realtime core already prepared", 0.0 };
 
-    std::unique_ptr<ProfileSnapshot> preserved;
-    if (core_ != nullptr)
-    {
-        if (const auto* snapshot = core_->frozenSnapshot(); snapshot != nullptr)
-            preserved = std::make_unique<ProfileSnapshot>(*snapshot);
-    }
+    std::optional<IrRenderSettings> manual;
+    auto preserved = snapshotCopy(&manual);
 
     try
     {
@@ -94,11 +90,18 @@ CorrectionResult CorrectionController::prepare(int sampleRate, std::size_t chann
             if (!validation.accepted)
                 return resultFromValidation(validation);
         }
+        else if (manual)
+        {
+            manual->sampleRate = sampleRate;
+            const auto validation = replacement->commitManualCorrection(*manual);
+            if (!validation.accepted)
+                return resultFromValidation(validation);
+        }
 
         core_ = std::move(replacement);
         sampleRate_ = sampleRate;
         channels_ = channels;
-        refreshCachedStateLocked();
+        refreshCachedStateLocked(std::move(manual));
         return { true, ProfileIssue::None, "Realtime core prepared", 0.0 };
     }
     catch (const std::exception& error)
@@ -253,7 +256,7 @@ CorrectionResult CorrectionController::commitManualCorrection(
         if (isCancelled && isCancelled())
             return failure(ProfileIssue::RendererBusy, "Manual correction was superseded");
         const auto validation = core_->commitManualCorrection(render);
-        if (validation.accepted) refreshCachedStateLocked();
+        if (validation.accepted) refreshCachedStateLocked(render);
         auto result = resultFromValidation(validation);
         if (result.accepted && hasManualCorrection(render))
         {
@@ -314,7 +317,8 @@ CorrectionResult CorrectionController::reset()
     }
 }
 
-CorrectionResult CorrectionController::restoreProjectState(const std::string& bytes)
+CorrectionResult CorrectionController::restoreProjectState(
+    const std::string& bytes, const std::optional<IrRenderSettings>& manual)
 {
     clearInProgressTarget();
     RestoredProjectState restored;
@@ -343,9 +347,12 @@ CorrectionResult CorrectionController::restoreProjectState(const std::string& by
                          restored.snapshot->target.confidence));
         }
 
-        core_->clearProfile();
-        refreshCachedStateLocked();
-        return { true, ProfileIssue::None, "Ready state restored", 0.0 };
+        auto render = manual.value_or(IrRenderSettings{});
+        render.sampleRate = sampleRate_;
+        render.correctionGainDb = 0.0;
+        const auto validation = core_->commitManualCorrection(render);
+        if (validation.accepted) refreshCachedStateLocked(std::move(render));
+        return resultFromValidation(validation);
     }
     catch (const std::exception& error)
     {
@@ -353,13 +360,14 @@ CorrectionResult CorrectionController::restoreProjectState(const std::string& by
     }
 }
 
-std::string CorrectionController::saveProjectState() const
+std::string CorrectionController::saveProjectState(std::optional<IrRenderSettings>* manual) const
 {
     const std::lock_guard<std::mutex> lock(stateCacheMutex_);
+    if (manual != nullptr) *manual = cachedManual_;
     return cachedProjectState_;
 }
 
-void CorrectionController::refreshCachedStateLocked()
+void CorrectionController::refreshCachedStateLocked(std::optional<IrRenderSettings> manual)
 {
     const auto state = core_ != nullptr ? core_->saveProjectState()
                                         : serializeProjectState(nullptr);
@@ -373,18 +381,21 @@ void CorrectionController::refreshCachedStateLocked()
     const std::lock_guard<std::mutex> cacheLock(stateCacheMutex_);
     cachedProjectState_ = state;
     cachedSnapshot_ = std::move(snapshot);
-    cachedHasProfile_ = cachedSnapshot_ != nullptr;
+    if (manual && !hasManualCorrection(*manual)) manual.reset();
+    cachedManual_ = std::move(manual);
 }
 
 bool CorrectionController::hasProfile() const
 {
     const std::lock_guard<std::mutex> cacheLock(stateCacheMutex_);
-    return cachedHasProfile_;
+    return cachedSnapshot_ != nullptr;
 }
 
-std::unique_ptr<ProfileSnapshot> CorrectionController::snapshotCopy() const
+std::unique_ptr<ProfileSnapshot> CorrectionController::snapshotCopy(
+    std::optional<IrRenderSettings>* manual) const
 {
     const std::lock_guard<std::mutex> cacheLock(stateCacheMutex_);
+    if (manual != nullptr) *manual = cachedManual_;
     if (cachedSnapshot_ == nullptr) return {};
     return std::make_unique<ProfileSnapshot>(*cachedSnapshot_);
 }

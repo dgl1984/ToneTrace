@@ -16,6 +16,9 @@
 
 namespace
 {
+constexpr auto soloWarning = "Solo affects playback and rendering.";
+constexpr auto soloDescription = "Listen to the focused band or the selected band page.";
+
 constexpr std::size_t correctionOrder[] {
     tonetrace::product::kCorrectionStrengthIndex, tonetrace::product::kCorrectionSharpnessIndex,
     tonetrace::product::kCorrectionRangeLowIndex, tonetrace::product::kCorrectionRangeHighIndex,
@@ -353,7 +356,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     addAndMakeVisible(subtitle_);
 
     solo_.setTitle("Solo selected band");
-    solo_.setDescription("Listen to the focused band or the selected band page. Switch off for the full mix. Shortcut S.");
+    solo_.setDescription(juce::String(soloDescription) + " " + soloWarning + " Switch off for the full mix. Shortcut S.");
     solo_.setColour(juce::ToggleButton::textColourId, colour::accentStrong);
     solo_.setColour(juce::ToggleButton::tickColourId, colour::accentStrong);
     solo_.onClick = [this]
@@ -370,6 +373,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
         }
         else
             selectSolo(traceIndex_, 1);
+        queueSpeech(soloMessage(), false);
     };
     addAndMakeVisible(solo_);
     lock_.setTitle("Lock solo");
@@ -388,8 +392,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
         processor_.setSoloSelection(selection);
         syncSolo();
         if (!selection.locked && traceButton_.getToggleState()) selectSolo(traceIndex_, 1);
-        announceTransferResult(selection.locked ? "Solo locked." : "Solo unlocked.", false);
-        refreshTrace();
+        queueSpeech(selection.locked ? "Solo locked." : "Solo unlocked.", false);
     };
     addAndMakeVisible(lock_);
     find_.setTitle("Find nearest frequency (F)");
@@ -731,6 +734,7 @@ void ToneTraceEditor::handleAsyncUpdate()
 {
     for (std::size_t index = 0; index < continuousControls_.size(); ++index)
         continuousControls_[index]->setFromHost(processor_.continuousValue(index));
+    if (exactTarget_) syncExactValue(exactTarget_->formatValue(exactTarget_->getValue(), false));
     for (std::size_t index = 0; index < toggleControls_.size(); ++index)
         toggleControls_[index]->setFromHost(processor_.toggleValue(index));
     matchModeControl_->setFromHostIndex(processor_.matchModeIndex());
@@ -761,7 +765,7 @@ void ToneTraceEditor::updateVisualValueLabels()
             juce::dontSendNotification);
 }
 
-void ToneTraceEditor::updateStatusField()
+void ToneTraceEditor::updateStatusField(bool soloChanged)
 {
     const int status = processor_.statusCode();
     const int command = processor_.lastCommandCode();
@@ -789,13 +793,13 @@ void ToneTraceEditor::updateStatusField()
     // While a screen-reader user is reading this field, avoid replacing its
     // value for every 50 ms Capture Time / Curve Drift change. Status and Last
     // Action transitions still update immediately because they carry meaning.
-    if (!statusField_.hasKeyboardFocus(true) || semanticChange)
+    if (!statusField_.hasKeyboardFocus(true) || semanticChange || soloChanged)
     {
         auto summary = processor_.statusSummary();
         if (pageSelector_.selectedPage() != 0)
             summary = summary.replace("\n", "  ");
         statusField_.setContent(notice + summary, false);
-        if (notice != lastRenderedNotice_ && notice.isNotEmpty())
+        if (notice != lastRenderedNotice_ && notice.isNotEmpty() && statusField_.getHighlightedRegion().isEmpty())
             statusField_.setCaretPosition(0);
         lastRenderedNotice_ = notice;
         lastRenderedStatus_ = status;
@@ -805,18 +809,30 @@ void ToneTraceEditor::updateStatusField()
 
 void ToneTraceEditor::beginExactEntry(ToneTraceParameterSlider& target)
 {
-    if (exactEditor_ != nullptr) return;
-
-    clearExactEntryError();
-    bandExactTarget_ = nullptr;
+    if (exactEditor_) return;
     exactTarget_ = &target;
-    const auto& parameter = *target.spec().parameter;
+    openExactEditor(target, target.formatValue(target.getValue(), false),
+                    "Type an exact value for " + target.getName() + ".");
+}
 
+void ToneTraceEditor::beginBandExactEntry(std::size_t bandIndex)
+{
+    if (exactEditor_ || bandIndex >= bandControls_.size()) return;
+    bandExactTarget_ = bandControls_[bandIndex].get();
+    auto& target = *bandExactTarget_;
+    openExactEditor(target, target.formatValue(target.getValue()),
+                    "Type an exact final correction value in dB for " + target.getName() + ".");
+}
+
+void ToneTraceEditor::openExactEditor(juce::Slider& target, const juce::String& value,
+                                      const juce::String& description)
+{
+    clearExactEntryError();
     exactEditor_ = std::make_unique<juce::TextEditor>();
-    const auto exactName = juce::String(parameter.name) + " exact value";
+    const auto exactName = target.getName() + " exact value";
     exactEditor_->setName(exactName);
     exactEditor_->setTitle(exactName);
-    exactEditor_->setDescription("Type an exact value for " + juce::String(parameter.name) + ".");
+    exactEditor_->setDescription(description);
     exactEditor_->setAccessible(true);
     exactEditor_->setMultiLine(false);
     exactEditor_->setReturnKeyStartsNewLine(false);
@@ -825,7 +841,10 @@ void ToneTraceEditor::beginExactEntry(ToneTraceParameterSlider& target)
     exactEditor_->setSelectAllWhenFocused(true);
     exactEditor_->setJustification(juce::Justification::centred);
     exactEditor_->setExplicitFocusOrder(target.getExplicitFocusOrder());
-    exactEditor_->setText(target.formatValue(target.getValue(), false), false);
+    exactInitialText_ = value;
+    exactEdited_ = false;
+    exactEditor_->setText(value, false);
+    exactEditor_->onTextChange = [this] { exactEdited_ = true; };
     exactEditor_->setColour(juce::TextEditor::backgroundColourId, juce::Colours::white);
     exactEditor_->setColour(juce::TextEditor::textColourId, juce::Colours::black);
     exactEditor_->setColour(juce::TextEditor::outlineColourId, tonetrace::ui::colour::focus);
@@ -847,8 +866,19 @@ void ToneTraceEditor::beginExactEntry(ToneTraceParameterSlider& target)
     addAndMakeVisible(*exactEditor_);
     target.setVisible(false);
     resized();
+    if (!exactEditor_) return; // Layout may have invalidated the band.
     exactEditor_->selectAll();
     exactEditor_->grabKeyboardFocus();
+}
+
+void ToneTraceEditor::syncExactValue(const juce::String& value)
+{
+    // JUCE posts onTextChange asynchronously. Check the live text as well.
+    if (exactEdited_ || value == exactInitialText_ || exactEditor_->getText() != exactInitialText_) return;
+    const bool selected = exactEditor_->getHighlightedRegion().getLength() == exactInitialText_.length();
+    exactInitialText_ = value;
+    exactEditor_->setText(value, false);
+    if (selected) exactEditor_->selectAll();
 }
 
 void ToneTraceEditor::queueExactFinish(bool apply, bool returnFocus, int direction)
@@ -864,6 +894,16 @@ void ToneTraceEditor::queueExactFinish(bool apply, bool returnFocus, int directi
     });
 }
 
+void ToneTraceEditor::closeExactEditor()
+{
+    exactEditor_->onFocusLost = nullptr;
+    removeChildComponent(exactEditor_.get());
+    exactEditor_.reset();
+    exactTarget_ = nullptr;
+    bandExactTarget_ = nullptr;
+    exactFinishQueued_ = false;
+}
+
 void ToneTraceEditor::finishExactEntry(bool apply, bool returnFocus, int direction)
 {
     if (!exactEditor_) return;
@@ -873,12 +913,8 @@ void ToneTraceEditor::finishExactEntry(bool apply, bool returnFocus, int directi
     auto* slider = exactTarget_;
     juce::Component::SafePointer<juce::Component> target(
         band ? static_cast<juce::Component*>(band) : static_cast<juce::Component*>(slider));
-    exactEditor_->onFocusLost = nullptr;
-    removeChildComponent(exactEditor_.get());
-    exactEditor_.reset();
-    exactTarget_ = nullptr;
-    bandExactTarget_ = nullptr;
-    exactFinishQueued_ = false;
+    apply = apply && (exactEdited_ || enteredText != exactInitialText_);
+    closeExactEditor();
 
     double parsed = 0.0;
     if (apply && band)
@@ -936,43 +972,6 @@ void ToneTraceEditor::showExactEntryError(const ToneTraceParameterSlider& target
     exactEntryError_.setVisible(true);
     tonetrace::platform::announce(*this, 
         message, juce::AccessibilityHandler::AnnouncementPriority::high);
-}
-
-void ToneTraceEditor::beginBandExactEntry(std::size_t bandIndex)
-{
-    if (exactEditor_ != nullptr || bandIndex >= bandControls_.size()) return;
-    clearExactEntryError();
-    exactTarget_ = nullptr;
-    bandExactTarget_ = bandControls_[bandIndex].get();
-    auto& target = *bandExactTarget_;
-
-    exactEditor_ = std::make_unique<juce::TextEditor>();
-    const auto exactName = target.getName() + " exact value";
-    exactEditor_->setName(exactName);
-    exactEditor_->setTitle(exactName);
-    exactEditor_->setDescription("Type an exact final correction value in dB for " + target.getName() + ".");
-    exactEditor_->setAccessible(true);
-    exactEditor_->setMultiLine(false);
-    exactEditor_->setReturnKeyStartsNewLine(false);
-    exactEditor_->setEscapeAndReturnKeysConsumed(true);
-    exactEditor_->addKeyListener(this);
-    exactEditor_->setSelectAllWhenFocused(true);
-    exactEditor_->setJustification(juce::Justification::centred);
-    exactEditor_->setExplicitFocusOrder(target.getExplicitFocusOrder());
-    exactEditor_->setText(target.formatValue(target.getValue()), false);
-    exactEditor_->setColour(juce::TextEditor::backgroundColourId, juce::Colours::white);
-    exactEditor_->setColour(juce::TextEditor::textColourId, juce::Colours::black);
-    exactEditor_->setColour(juce::TextEditor::outlineColourId, tonetrace::ui::colour::focus);
-
-    const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
-    exactEditor_->onReturnKey = [safe] { if (safe != nullptr) safe->queueExactFinish(true, true); };
-    exactEditor_->onEscapeKey = [safe] { if (safe != nullptr) safe->queueExactFinish(false, true); };
-    exactEditor_->onFocusLost = [safe] { if (safe != nullptr) safe->queueExactFinish(false, false); };
-    addAndMakeVisible(*exactEditor_);
-    target.setVisible(false);
-    resized();
-    exactEditor_->selectAll();
-    exactEditor_->grabKeyboardFocus();
 }
 
 void ToneTraceEditor::showBandExactEntryError(const ToneTraceBandSlider& target)
@@ -1260,7 +1259,7 @@ void ToneTraceEditor::parentHierarchyChanged()
 
 void ToneTraceEditor::queueBandRestore()
 {
-    if (restoreQueued_ || processor_.lastFocusedBandHz_ <= 0.0) return;
+    if (restoreQueued_ || (processor_.lastFocusedBandHz_ <= 0.0 && !displayedSolo_.range.active())) return;
     restoreQueued_ = true;
     // Host wrappers may attach the peer before showing the editor.
     juce::MessageManager::callAsync([safe = juce::Component::SafePointer<ToneTraceEditor>(this)]
@@ -1268,9 +1267,10 @@ void ToneTraceEditor::queueBandRestore()
         if (safe == nullptr) return;
         safe->restoreQueued_ = false;
         const double hz = safe->processor_.lastFocusedBandHz_;
-        if (hz <= 0.0 || !safe->isShowing() || safe->getPeer() == nullptr
-            || safe->isCurrentlyBlockedByAnotherModalComponent() || safe->bandControls_.empty()
-            || safe->frequency_.isVisible()) return;
+        if (!safe->isShowing() || safe->getPeer() == nullptr || safe->isCurrentlyBlockedByAnotherModalComponent()) return;
+        if (safe->displayedSolo_.range.active())
+            safe->queueSpeech(safe->soloMessage(), false);
+        if (hz <= 0.0 || safe->bandControls_.empty() || safe->frequency_.isVisible()) return;
         const juce::ScopedValueSetter<bool> restoring(safe->restoringBand_, true);
         safe->rebuildViewPages(true);
         const auto& bands = safe->bandControls_;
@@ -1328,11 +1328,6 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         {
             case 'S':
                 solo_.setToggleState(!solo_.getToggleState(), juce::sendNotificationSync);
-                announceTransferResult(displayedSolo_.range.active()
-                    ? "Solo on, " + juce::String(displayedSolo_.range.low, 1) + " to "
-                        + juce::String(displayedSolo_.range.high, 1) + " Hz."
-                    : juce::String("Solo off."), false);
-                refreshTrace();
                 return true;
             case 'L':
                 if (displayedSolo_.range.active()) lock_.setToggleState(!lock_.getToggleState(), juce::sendNotificationSync);
@@ -1367,10 +1362,8 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
         }
     }
     if (code == 'T' || code == 't' || code == juce::KeyPress::F2Key) { toggleTrace(); return true; }
-    if ((origin && origin->getExplicitFocusOrder() == 1)
-        || !traceButton_.getToggleState() || dynamic_cast<juce::TextEditor*>(origin) != nullptr
-        || dynamic_cast<juce::ComboBox*>(origin) != nullptr
-        || dynamic_cast<juce::Slider*>(origin) != nullptr) return false;
+    // Faders handle their own keys. Only the Trace control edits the inspected band.
+    if (origin != &traceButton_ || !traceButton_.getToggleState()) return false;
     const auto index = static_cast<std::size_t>(juce::jlimit(0, processor_.bandCount() - 1, traceIndex_));
     const double current = processor_.bandValueDb(index);
     if (code == juce::KeyPress::leftKey || code == juce::KeyPress::rightKey)
@@ -1412,14 +1405,7 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
     std::size_t focusedBand = cancelDraft ? bandExactTarget_->bandIndex() : 0;
     const int oldResolution = lastResolution_;
     bool hadBandFocus = cancelDraft && exactEditor_->hasKeyboardFocus(true);
-    if (cancelDraft)
-    {
-        exactEditor_->onFocusLost = nullptr;
-        removeChildComponent(exactEditor_.get());
-        exactEditor_.reset();
-        bandExactTarget_ = nullptr;
-        exactFinishQueued_ = false;
-    }
+    if (cancelDraft) closeExactEditor();
     if (preserveFocus && !cancelDraft)
         for (const auto& band : bandControls_)
             if (band->hasKeyboardFocus(true)) { focusedBand = band->bandIndex(); hadBandFocus = true; break; }
@@ -1541,7 +1527,8 @@ void ToneTraceEditor::updateBandControls()
         auto& slider = *bandControls_[i];
         const double frequencyHz = bands.frequenciesHz[i];
         slider.setBandIdentity(i, frequencyHz, bands.limitDb);
-        if (&slider != bandExactTarget_) slider.setFromProcessor(bands.finalDb[i]);
+        slider.setFromProcessor(bands.finalDb[i]);
+        if (&slider == bandExactTarget_) syncExactValue(slider.formatValue(bands.finalDb[i]));
         auto frequencyText = frequencyHz >= 1000.0
             ? juce::String(frequencyHz / 1000.0, frequencyHz < 10000.0 ? 2 : 1) + " kHz"
             : juce::String(frequencyHz, frequencyHz < 100.0 ? 1 : 0) + " Hz";
@@ -1592,10 +1579,18 @@ void ToneTraceEditor::selectSolo(int first, int count)
     syncSolo();
 }
 
+juce::String ToneTraceEditor::soloMessage() const
+{
+    const auto r = displayedSolo_.range;
+    if (!r.active()) return "Solo off.";
+    return "Solo on, " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz. " + soloWarning;
+}
+
 void ToneTraceEditor::syncSolo()
 {
     const auto selection = processor_.soloSelection();
     if (selection == displayedSolo_) return;
+    const bool restored = selection.range.active() && !solo_.getToggleState();
     displayedSolo_ = selection;
     const auto r = selection.range;
     solo_.setToggleState(r.active(), juce::dontSendNotification);
@@ -1609,12 +1604,14 @@ void ToneTraceEditor::syncSolo()
             + "  |  " + juce::String(r.low, 1) + " to " + juce::String(r.high, 1) + " Hz"
         : juce::String{};
     if (r.active()) subtitle_.setText(label + "  |  Affects renders", juce::dontSendNotification);
-    else updateStatusField();
+    updateStatusField(true);
     subtitle_.setColour(juce::Label::textColourId, r.active() ? tonetrace::ui::colour::warning : tonetrace::ui::colour::mutedText);
-    solo_.setDescription(r.active() ? label + ". Switch off for the full mix. Shortcut S."
-                                   : "Listen to the focused band or the selected band page. Shortcut S.");
+    solo_.setDescription((r.active() ? label + "." : juce::String(soloDescription))
+                         + " " + soloWarning + " Switch off for the full mix. Shortcut S.");
     solo_.setHelpText(solo_.getDescription());
     solo_.setTooltip(solo_.getDescription());
+    if (restored && isShowing() && getPeer() && !restoreQueued_)
+        queueSpeech(soloMessage(), false);
 }
 
 void ToneTraceEditor::handlePageChanged(int pageIndex, bool userInitiated)
@@ -1741,7 +1738,12 @@ void ToneTraceEditor::announceTransferResult(const juce::String& text, bool erro
     // as announcing them to the accessibility API.  Keeping the message only
     // in an announcement made successful menu actions appear to do nothing
     // when a host had no active screen reader.
-    curveReadout_.setText(text, juce::dontSendNotification);
+    curveReadout_.setContent(text, false);
+    queueSpeech(text, error);
+}
+
+void ToneTraceEditor::queueSpeech(const juce::String& text, bool error)
+{
     // Let focus/name events settle before speaking the result. Rapid commands
     // replace stale messages and the timer is owned by this editor.
     pendingSpeech_ = text;
@@ -1904,10 +1906,13 @@ juce::MessageBoxOptions ToneTraceEditor::exportPrompt(bool model)
 
 void ToneTraceEditor::chooseExport(int kind)
 {
-    if (kind == 3 && !processor_.profileActive() && !tonetrace::hasManualCorrection(processor_.graphRenderSettings()))
+    if (kind == 0 || kind == 3)
     {
-        announceTransferResult("Adjust a band or Correction Gain, or learn a correction first.", true);
-        return;
+        if (const auto error = processor_.correctionExportError(); error.isNotEmpty())
+        {
+            announceTransferResult(error, true);
+            return;
+        }
     }
     if (kind == 3 && processor_.correctionHasEdits())
     {
@@ -1916,15 +1921,20 @@ void ToneTraceEditor::chooseExport(int kind)
         juce::AlertWindow::showAsync(exportPrompt(true), [safe](int result)
             {
                 if (safe != nullptr && (result == 1 || result == 2))
-                    safe->chooseExportAfterConfirmation(3, {}, result == 1);
+                {
+                    if (!safe->processor_.profileActive())
+                        safe->announceTransferResult("Correction changed. Choose the export again.", true);
+                    else
+                        safe->chooseExportAfterConfirmation(3, {}, result == 1, result == 2);
+                }
                 else if (safe != nullptr) safe->announceTransferResult("Model export cancelled.", false);
             });
         return;
     }
     if (kind != 0) { chooseExportAfterConfirmation(kind); return; }
-    if (!displayedSolo_.range.active()) { chooseImpulse({}); return; }
+    const auto range = processor_.soloSelection().range;
+    if (!range.active()) { chooseImpulse({}); return; }
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
-    const auto range = displayedSolo_.range;
     announceTransferResult("Soloed impulse response includes a bandpass filter. " + juce::String(range.low, 1) + " to " + juce::String(range.high, 1) + " Hz. Soloed IR, Full IR, or Cancel.", false);
     juce::AlertWindow::showAsync(exportPrompt(false), [safe, range](int result)
         {
@@ -1938,23 +1948,6 @@ void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
 {
     if (!processor_.profileActive())
     {
-        // Released Tone Trace allows a manual-only IR, but requires an explicit
-        // accessible OK/Cancel decision. A flat unmatched instance remains an
-        // error and never opens a save chooser.
-        try
-        {
-            if (const auto error = processor_.manualImpulseExportError(); error.isNotEmpty())
-            {
-                announceTransferResult(error, true);
-                return;
-            }
-        }
-        catch (const std::exception& e)
-        {
-            announceTransferResult("Export failed: " + juce::String::fromUTF8(e.what()), true);
-            return;
-        }
-
         const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
         juce::NativeMessageBox::showOkCancelBox(
             juce::MessageBoxIconType::WarningIcon,
@@ -1963,7 +1956,13 @@ void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
             this,
             juce::ModalCallbackFunction::create([safe, range](int result)
             {
-                if (safe != nullptr && result == 1) safe->chooseExportAfterConfirmation(0, range);
+                if (safe != nullptr && result == 1)
+                {
+                    if (safe->processor_.profileActive())
+                        safe->announceTransferResult("Correction changed. Choose the export again.", true);
+                    else
+                        safe->chooseExportAfterConfirmation(0, range);
+                }
                 else if (safe != nullptr) safe->announceTransferResult("Impulse response export cancelled.", false);
             }));
         return;
@@ -1972,7 +1971,7 @@ void ToneTraceEditor::chooseImpulse(tonetrace::monitor::Range range)
     chooseExportAfterConfirmation(0, range);
 }
 
-void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range, bool withEdits)
+void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor::Range range, bool withEdits, bool learnedOnly)
 {
     if (fileChooser_ != nullptr)
     {
@@ -1980,6 +1979,15 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
         return;
     }
 
+    const bool learned = processor_.profileActive();
+    if ((kind == 0 || kind == 3) && !learnedOnly)
+    {
+        if (const auto error = processor_.correctionExportError(); error.isNotEmpty())
+        {
+            announceTransferResult(error, true);
+            return;
+        }
+    }
     juce::String extension = kind == 0 ? "*.wav" : (kind == 3 ? "*.ttm" : "*.tts");
     juce::String defaultName = kind == 0 ? "ToneTrace-IR.wav" : kind == 1 ? "ToneTrace-Reference.tts" : kind == 2 ? "ToneTrace-Target.tts" : "ToneTrace-Model.ttm";
     if (range.active()) defaultName = "ToneTrace-Solo-IR.wav";
@@ -1989,7 +1997,7 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
     fileChooser_ = std::make_unique<juce::FileChooser>("Export from Tone Trace", juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName), extension);
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     fileChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-        [safe, kind, range, withEdits](const juce::FileChooser& chooser)
+        [safe, kind, range, withEdits, learnedOnly, learned](const juce::FileChooser& chooser)
         {
             if (safe == nullptr) return;
             auto file = chooser.getResult();
@@ -1998,26 +2006,17 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
                 file = file.withFileExtension(kind == 0 ? ".wav" : (kind == 3 ? ".ttm" : ".tts"));
             try
             {
+                if ((kind == 0 || kind == 3) && learned != safe->processor_.profileActive())
+                    throw std::runtime_error("Correction changed. Choose the export again.");
                 if (kind == 0)
                 {
                     juce::String error;
-                    auto audio = safe->processor_.exportableImpulseResponse(&error);
+                    auto audio = safe->processor_.exportableImpulseResponse(&error, range);
                     if (!audio.has_value())
                     {
                         safe->fileChooser_.reset();
                         safe->announceTransferResult(error.isNotEmpty() ? error : "No correction curve is available to export yet.", true);
                         return;
-                    }
-                    if (range.active())
-                    {
-                        for (auto& channel : audio->channels)
-                        {
-                            tonetrace::monitor::Filter filter;
-                            filter.tune(range, audio->sampleRate);
-                            // Allow narrow low-frequency selections to decay.
-                            channel.resize(channel.size() + static_cast<size_t>(std::ceil(audio->sampleRate * range.tailSeconds())));
-                            for (auto& sample : channel) sample = filter.run(sample, 0);
-                        }
                     }
                     tonetrace::writeFloatWav(toneTraceFilesystemPath(file), *audio);
                 }
@@ -2035,8 +2034,21 @@ void ToneTraceEditor::chooseExportAfterConfirmation(int kind, tonetrace::monitor
                 }
                 else
                 {
+                    if (!learnedOnly)
+                    {
+                        if (const auto error = safe->processor_.correctionExportError(); error.isNotEmpty())
+                        {
+                            safe->fileChooser_.reset();
+                            safe->announceTransferResult(error, true);
+                            return;
+                        }
+                        if (learned && !withEdits && safe->processor_.correctionHasEdits())
+                            throw std::runtime_error("Edits changed. Choose whether to include them again.");
+                    }
                     const auto model = safe->processor_.exportableModel(withEdits);
                     if (!model.has_value()) throw std::runtime_error("No manual EQ or learned correction is available.");
+                    if (learned == (model->edits && model->edits->manualOnly))
+                        throw std::runtime_error("Correction changed. Choose the export again.");
                     tonetrace::jucebridge::saveModelFile(toneTraceFilesystemPath(file), *model);
                     if (model->edits && model->edits->manualOnly)
                     {
@@ -2248,14 +2260,16 @@ void ToneTraceEditor::resized()
     auto controls = controlsPanelBounds_.reduced(spacing::panelInset);
     if (exactEntryError_.isVisible())
     {
-        exactEntryError_.setBounds(controls.removeFromTop(34));
+        exactEntryError_.setBounds(controls.removeFromTop(compact ? 26 : 34));
         controls.removeFromTop(4);
     }
     const int pageIndex = juce::jmax(0, pageSelector_.selectedPage());
 
     if (pageIndex != 0)
     {
-        auto status = controls.removeFromBottom(36);
+        // Keep the Solo warning and a pending-correction notice readable together.
+        const int lines = controls.getWidth() < 900 ? 4 : 3;
+        auto status = controls.removeFromBottom(8 + lines * 13);
         statusLabel_.setBounds(status.removeFromLeft(145));
         statusField_.setBounds(status);
         controls.removeFromBottom(rowGap);

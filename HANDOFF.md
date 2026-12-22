@@ -1,7 +1,6 @@
-# Tone Trace 1.2 source handoff
+# Tone Trace 2.0 source handoff
 
-Prepared November 2, 2026. This is a source-only handoff intended for Windows maintenance and macOS porting. Start with `README.md`, `TESTING.md`, and
-`plugins/README.md`.
+Start with `README.md`, `TESTING.md`, and `plugins/README.md`.
 
 ## Canonical architecture
 
@@ -17,12 +16,7 @@ Prepared November 2, 2026. This is a source-only handoff intended for Windows ma
 
 ## Platform status
 
-Tone Trace EQ 1.2 supports Windows x64. Build metadata and package filenames use `1.2.0`, the value in `VERSION`.
-
-The macOS universal preset now selects the same JUCE implementation rather than
-a nonexistent/fallback wrapper. This makes it a valid starting point for porting,
-but no macOS binary, host, validator, listening, or VoiceOver acceptance is claimed
-by this source handoff. Linux is explicitly engine-only verification.
+The Windows x64 and universal macOS plug-ins share the JUCE implementation. Build metadata takes the release number from `VERSION`. See `TESTING.md` for verification procedures. Linux coverage is limited to the engine.
 
 ## Windows package verification
 

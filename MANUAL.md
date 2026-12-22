@@ -64,7 +64,7 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 
 | Key | Action |
 | --- | --- |
-| S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the selected band page. |
+| S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the whole band page with Trace off or the selected band with Trace on. |
 | L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
 | B | Toggle bypass. Switch it off again to resume monitoring. |
 | R | Focus Correction Resolution. From Capture, this opens the Correction page. |
@@ -250,7 +250,7 @@ This is the first control to try when the broad tonal direction is useful but th
 
 ### Correction Range Low / High
 
-Low must be below High. The editor rejects crossed limits. If host automation crosses them, both requested values remain visible and the last valid correction stays audible. Check Workflow Status for invalid or pending changes. Wait for the pending message to clear before judging the match.
+Low must be below High. The editor rejects crossed limits. If host automation crosses them, both requested values remain visible and the last valid correction stays audible. Check Workflow Status for invalid or pending changes. Wait for the pending message to clear before judging the match. When you reopen a project saved by this build, a crossed range retains the last applied manual EQ as well as the requested limits. Older manual-only project states stored just the requested settings. If those limits are crossed, repair the range to hear the manual bands again.
 
 The range limits where the Correction is rendered. Capture still analyzes the supported full range, so you can narrow or reopen either end later without recapturing or running Correct Target again.
 
@@ -493,6 +493,8 @@ Tonal Alloy approximates the curve, even when you import a WAV. Keep Tone Trace 
 
 ### Export a curve or impulse response
 
+For a Correction Model or impulse response, repair crossed frequency limits and wait for any pending correction to finish. Tone Trace checks the correction again when you confirm the destination. If the selected Solo range changes during a soloed IR export, choose the range again.
+
 The editor can export:
 
 - Reference Curve (`.tts`)
@@ -569,6 +571,8 @@ Individual band gains, Solo selected band and Lock solo are saved with the proje
 You can automate **Correction Gain**, **Enable Emergency Clip Guard**, **Emergency Clip Guard Ceiling**, **Confidence Tone Volume**, **Tone Notifications**, and **Bypass** in your host. Tone Trace smooths gain changes and reads automation once per audio block, so a change can land slightly after the point you drew.
 
 **Maximum Correction**, **Strength**, **frequency range (Low and High)**, **Q / Sharpness**, and **Full Correction Range** can also be automated and adjusted through REAPER/OSARA. Tone Trace recalculates the Correction when you change them, without restarting capture. You may hear a short delay before the new setting takes effect. If you make several changes quickly, Tone Trace may apply only the latest setting. These controls do not provide sample-accurate automation. For offline rendering, use static Correction settings and wait for the Correction to finish updating before rendering or exporting.
+
+In a host’s generic controls, **Workflow Step** reaches the same capture commands as the editor buttons. Correct requires a usable Target, and Freeze requires an available correction. Read **Workflow Status** for feedback after a request.
 
 **Match Mode**, **Resolution**, and **Workflow Step** remain non-automatable. Set them by hand: they change capture interpretation, resample manual band edits, or run capture/analysis/reset commands. Check existing automation lanes for these controls when opening older projects.
 

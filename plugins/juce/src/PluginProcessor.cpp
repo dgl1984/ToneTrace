@@ -87,6 +87,64 @@ bool parseManualGains(const juce::String& text, std::vector<double>& gains)
     }
     return true;
 }
+// Schema 4 extension. The released core serializes manual-only EQ as Ready.
+// Rate and output gain are owned by prepareToPlay and the live trim stage.
+std::string serializeAppliedManual(const std::optional<tonetrace::IrRenderSettings>& manual)
+{
+    if (!manual) return {};
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out.precision(std::numeric_limits<double>::max_digits10);
+    out << manual->rangeLowHz << ' ' << manual->rangeHighHz << ' '
+        << manual->correctionStrength << ' ' << manual->correctionSharpness << ' '
+        << manual->manualGains.size();
+    for (const auto gain : manual->manualGains) out << ' ' << gain;
+    return out.str();
+}
+
+bool parseAppliedManual(const std::string& text, tonetrace::IrRenderSettings& render)
+{
+    std::istringstream in(text);
+    in.imbue(std::locale::classic());
+    int count = 0;
+    if (!(in >> render.rangeLowHz >> render.rangeHighHz
+             >> render.correctionStrength >> render.correctionSharpness >> count)
+        || count < 1 || count > kMaximumPersistedBands
+        || render.rangeLowHz < 9.99 || render.rangeLowHz > 18000.01
+        || render.rangeHighHz < 19.99 || render.rangeHighHz > 30000.01
+        || std::abs(render.correctionStrength) > 1.01) return false;
+    render.manualGains.resize(static_cast<std::size_t>(count));
+    for (auto& gain : render.manualGains)
+        if (!(in >> gain)) return false;
+    in >> std::ws;
+    if (!in.eof() || !tonetrace::hasManualCorrection(render)) return false;
+    tonetrace::validateIrRenderSettings(tonetrace::jucebridge::manualBase(count), render);
+    return true;
+}
+
+bool correctionMatches(const tonetrace::jucebridge::CorrectionSettings& requested,
+                       const tonetrace::ProfileSnapshot* learned,
+                       const std::optional<tonetrace::IrRenderSettings>& manual)
+{
+    const auto differs = [](double a, double b) { return std::abs(a - b) > 0.0005; };
+    if (learned && (learned->matchSettings.mode != requested.mode
+        || learned->matchSettings.resolution != requested.resolution
+        || differs(learned->matchSettings.maximumCorrectionDb,
+                   requested.fullCorrectionRange ? 60.0 : requested.maximumCorrectionDb)))
+        return false;
+    const auto* render = learned ? &learned->renderSettings : (manual ? &*manual : nullptr);
+    if (render && (differs(render->rangeLowHz, requested.rangeLowHz)
+        || differs(render->rangeHighHz, requested.rangeHighHz)
+        || differs(render->correctionStrength, requested.correctionStrength)
+        || differs(render->correctionSharpness, requested.correctionSharpness))) return false;
+    if (!render || render->manualGains.empty())
+        return std::none_of(requested.manualGains.begin(), requested.manualGains.end(),
+                            [](double gain) { return std::abs(gain) > 1.0e-12; });
+    return render->manualGains.size() == static_cast<std::size_t>(requested.resolution)
+        && std::equal(render->manualGains.begin(), render->manualGains.end(),
+                      requested.manualGains.begin(), requested.manualGains.end(),
+                      [](double a, double b) { return std::abs(a - b) <= 1.0e-12; });
+}
 } // namespace
 
 ToneTraceProcessor::ToneTraceProcessor()
@@ -311,18 +369,18 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // sample-rate-specific realtime renderer exists.
     std::string pendingCore;
     bool pendingFrozen = false;
-    bool pendingNeedsRebuild = false;
+    std::optional<tonetrace::IrRenderSettings> pendingManual;
     double pendingConfidence = 0.0;
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCore = pendingCoreState_;
         pendingFrozen = pendingCoreStateFrozen_;
-        pendingNeedsRebuild = pendingCoreNeedsRebuild_;
+        pendingManual = pendingManual_;
         pendingConfidence = pendingCoreConfidence_;
     }
     if (!pendingCore.empty() && corePrepare.accepted)
     {
-        const auto restored = correctionController_.restoreProjectState(pendingCore);
+        const auto restored = correctionController_.restoreProjectState(pendingCore, pendingManual);
         if (restored.accepted)
         {
             {
@@ -331,19 +389,12 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
                 {
                     pendingCoreState_.clear();
                     pendingCoreStateFrozen_ = false;
-                    pendingCoreNeedsRebuild_ = false;
+                    pendingManual_.reset();
                     pendingCoreConfidence_ = 0.0;
                 }
             }
             if (pendingFrozen)
-            {
                 applyRestoredFrozenWorkflow(pendingConfidence);
-                if (pendingNeedsRebuild)
-                {
-                    setStatus(tonetrace::capture::Status::SetupChanged);
-                    queueAnalysisJob(AnalysisJobKind::RebuildProfile);
-                }
-            }
             else
                 resetWorkflowToReadyForStateLoad();
         }
@@ -355,17 +406,8 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         }
     }
 
-    hasProfile_.store(correctionController_.hasProfile(), std::memory_order_release);
-    if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
-        tailSeconds_.store(snapshot->renderSettings.durationSeconds, std::memory_order_release);
-    else
-    {
-        tailSeconds_.store(0.0, std::memory_order_release);
-        const auto manual = manualGainsCopy();
-        if (corePrepare.accepted && std::any_of(manual.begin(), manual.end(),
-                [](double value) { return std::abs(value) > 1.0e-9; }))
-            queueAnalysisJob(AnalysisJobKind::RebuildProfile);
-    }
+    if (corePrepare.accepted)
+        reconcileAppliedCorrection();
 
     soloMonitor_ = {};
     gainSmoother_.reset(sampleRate, kGainSmoothingSeconds);
@@ -920,6 +962,10 @@ juce::String ToneTraceProcessor::statusSummary() const
     summary << "Capture time: " << formatCompact(seconds, 3, "seconds accepted audio") << ".\n";
     summary << "Confidence: " << tonetrace::capture::confidenceText(level, seconds > 0.0) << ".\n";
     summary << "Curve drift: " << formatCompact(curveDriftDb(), 3, "dB") << ".";
+    const auto solo = soloSelection();
+    if (solo.range.active())
+        summary << "\nSolo " << (solo.locked ? "locked" : "active") << ". Playback and rendering use "
+                << juce::String(solo.range.low, 1) << " to " << juce::String(solo.range.high, 1) << " Hz.";
     return summary;
 }
 
@@ -1118,7 +1164,11 @@ void ToneTraceProcessor::setBandValueDb(std::size_t index, double finalDb)
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
         if (manualGains_.size() != static_cast<std::size_t>(count))
-            manualGains_.resize(static_cast<std::size_t>(count), 0.0);
+        {
+            const auto [low, high] = bandFrequencyRangeHz();
+            manualGains_ = tonetrace::resampleManualGains(
+                manualGains_, static_cast<std::size_t>(count), low, high);
+        }
         manualGains_[index] = std::clamp(desired - automatic, -120.0, 120.0);
     }
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
@@ -1214,82 +1264,106 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableTarget()
     return std::nullopt;
 }
 
-namespace
+juce::String ToneTraceProcessor::captureExportCorrection(ExportCorrection& out) const
 {
-const char* manualImpulseError(const tonetrace::IrRenderSettings& render) noexcept
-{
-    if (!tonetrace::hasManualCorrection(render))
-        return "No matching curve is available to export yet.";
-    if (!std::isfinite(render.rangeLowHz) || !std::isfinite(render.rangeHighHz)
-        || render.rangeLowHz <= 0.0 || render.rangeHighHz <= render.rangeLowHz)
+    const auto rate = correctionController_.sampleRate();
+    if (rate <= 0) return "Audio engine is not prepared.";
+    const auto requested = currentCorrectionSettings();
+    if (requested.rangeLowHz >= requested.rangeHighHz)
         return "Set Correction Range High above Correction Range Low before exporting.";
-    return nullptr;
-}
-}
 
-juce::String ToneTraceProcessor::manualImpulseExportError() const
-{
-    if (correctionController_.sampleRate() <= 0)
-        return "No sample rate is available for impulse response export.";
-    if (const auto* error = manualImpulseError(graphRenderSettings())) return error;
+    std::optional<tonetrace::IrRenderSettings> manual;
+    out.learned = correctionController_.snapshotCopy(&manual);
+    const auto state = rebuildState_.load();
+    if (state == RebuildState::failed)
+        return "Rebuild failed. Resolve the correction settings before exporting.";
+    if (stateRestoreBusy_.load() || analysisBusy() || state == RebuildState::pending
+        || !correctionMatches(requested, out.learned.get(), manual))
+        return "Correction pending. Wait for it to finish before exporting.";
+
+    // Render only accepted settings. The independent output trim and the
+    // inactive cap under Full Correction Range are not stored in the kernel.
+    if (out.learned) out.render = out.learned->renderSettings;
+    else if (manual) out.render = std::move(*manual);
+    else
+    {
+        // Identity plus a live gain change is a valid gain-only export.
+        out.render.sampleRate = rate;
+        out.render.correctionStrength = requested.correctionStrength;
+        out.render.correctionSharpness = requested.correctionSharpness;
+        out.render.rangeLowHz = requested.rangeLowHz;
+        out.render.rangeHighHz = requested.rangeHighHz;
+    }
+    out.render.correctionGainDb = continuousValue(tonetrace::product::kCorrectionGainIndex);
+    if (!out.learned && !tonetrace::hasManualCorrection(out.render))
+        return "No matching curve is available to export yet.";
+    if (out.render.manualGains.empty())
+        out.render.manualGains.assign(static_cast<std::size_t>(requested.resolution), 0.0);
+    out.fullCorrectionRange = requested.fullCorrectionRange;
+    out.maximumCorrectionDb = out.learned && !out.fullCorrectionRange
+        ? out.learned->matchSettings.maximumCorrectionDb : requested.maximumCorrectionDb;
     return {};
 }
 
-std::optional<tonetrace::AudioBuffer> ToneTraceProcessor::exportableImpulseResponse(juce::String* error) const
+juce::String ToneTraceProcessor::correctionExportError() const
 {
-    const int rate = correctionController_.sampleRate();
-    if (rate <= 0) return std::nullopt;
+    ExportCorrection correction;
+    return captureExportCorrection(correction);
+}
+
+std::optional<tonetrace::AudioBuffer> ToneTraceProcessor::exportableImpulseResponse(
+    juce::String* error, tonetrace::monitor::Range range) const
+{
+    ExportCorrection correction;
+    auto reason = captureExportCorrection(correction);
+    if (reason.isEmpty() && range.active() && range != soloSelection().range)
+        reason = "Solo changed. Choose the impulse response range again.";
+    if (error != nullptr) *error = reason;
+    if (reason.isNotEmpty()) return std::nullopt;
 
     tonetrace::AudioBuffer audio;
-    audio.sampleRate = rate;
-    if (auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
+    audio.sampleRate = correction.render.sampleRate;
+    if (correction.learned)
     {
-        snapshot->renderSettings.sampleRate = rate;
-        snapshot->renderSettings.correctionGainDb =
-            continuousValue(tonetrace::product::kCorrectionGainIndex);
-        audio.channels = { tonetrace::renderProfileKernel(*snapshot) };
-        return audio;
+        correction.learned->renderSettings = std::move(correction.render);
+        audio.channels = { tonetrace::renderProfileKernel(*correction.learned) };
     }
-
-    // Revalidate the settings used for this render. They can change while
-    // the confirmation dialog or destination chooser is open.
-    auto render = graphRenderSettings();
-    render.sampleRate = rate;
-    if (const auto* reason = manualImpulseError(render))
+    else
+        audio.channels = { tonetrace::renderManualCorrectionIr(correction.render) };
+    if (range.active())
     {
-        if (error != nullptr) *error = reason;
-        return std::nullopt;
+        tonetrace::monitor::Filter filter;
+        filter.tune(range, audio.sampleRate);
+        auto& channel = audio.channels.front();
+        channel.resize(channel.size() + static_cast<std::size_t>(std::ceil(audio.sampleRate * range.tailSeconds())));
+        for (auto& sample : channel) sample = filter.run(sample, 0);
     }
-    audio.channels = { tonetrace::renderManualCorrectionIr(render) };
     return audio;
 }
 
 std::optional<tonetrace::jucebridge::ModelFile> ToneTraceProcessor::exportableModel(bool withEdits) const
 {
-    using namespace tonetrace::product;
-    const auto snapshot = correctionController_.snapshotCopy();
-    if (!snapshot && !tonetrace::hasManualCorrection(graphRenderSettings())) return std::nullopt;
-    tonetrace::jucebridge::ModelFile file {
-        snapshot ? snapshot->uncappedModel : tonetrace::jucebridge::manualBase(bandCount()), std::nullopt };
-    if (snapshot && !withEdits) return file;
+    using namespace tonetrace::jucebridge;
+    if (!withEdits)
+        if (auto learned = correctionController_.snapshotCopy())
+            return ModelFile { std::move(learned->uncappedModel), std::nullopt };
 
-    tonetrace::jucebridge::CorrectionEdits edits;
-    edits.manualOnly = !snapshot;
-    edits.maximumCorrectionDb = continuousValue(kMaximumCorrectionIndex);
-    edits.fullCorrectionRange = toggleValue(kFullCorrectionRangeIndex);
-    edits.correctionStrength = continuousValue(kCorrectionStrengthIndex);
-    edits.correctionSharpness = continuousValue(kCorrectionSharpnessIndex);
-    edits.correctionGainDb = continuousValue(kCorrectionGainIndex);
-    edits.rangeLowHz = continuousValue(kCorrectionRangeLowIndex);
-    edits.rangeHighHz = continuousValue(kCorrectionRangeHighIndex);
-    edits.manualGains = manualGainsCopy();
-    if (edits.manualGains.empty())
-        edits.manualGains.assign(static_cast<std::size_t>(bandCount()), 0.0);
-    // The band count belongs to the edits: a change of Correction Resolution
-    // may still be on its way into the snapshot.
-    file.model.resolution = static_cast<int>(edits.manualGains.size());
-    file.edits = std::move(edits);
-    return file;
+    ExportCorrection correction;
+    if (captureExportCorrection(correction).isNotEmpty()) return std::nullopt;
+    auto& render = correction.render;
+    CorrectionEdits edits;
+    edits.manualOnly = !correction.learned;
+    edits.maximumCorrectionDb = correction.maximumCorrectionDb;
+    edits.fullCorrectionRange = correction.fullCorrectionRange;
+    edits.correctionStrength = render.correctionStrength;
+    edits.correctionSharpness = render.correctionSharpness;
+    edits.correctionGainDb = render.correctionGainDb;
+    edits.rangeLowHz = render.rangeLowHz;
+    edits.rangeHighHz = render.rangeHighHz;
+    edits.manualGains = std::move(render.manualGains);
+    auto model = correction.learned ? std::move(correction.learned->uncappedModel)
+                                    : manualBase(static_cast<int>(edits.manualGains.size()));
+    return ModelFile { std::move(model), std::move(edits) };
 }
 
 bool ToneTraceProcessor::correctionHasEdits() const
@@ -1544,6 +1618,7 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
 
 void ToneTraceProcessor::timerCallback()
 {
+    if (stateRestoreBusy_.load(std::memory_order_acquire)) return;
     if (!navigationTonesAllowed() || hostProcessingActive_.load(std::memory_order_acquire))
         stoppedTransportTone_.cancel();
     // Workflow first: a command held during Correct may start a recapture and
@@ -1593,21 +1668,6 @@ void ToneTraceProcessor::consumeMatchModeChange()
     }
 
     lockedMatchModeIndex_.store(requested, std::memory_order_release);
-    if (requested != lastObservedMatchModeIndex_.load(std::memory_order_acquire))
-    {
-        // Do not consume a setting change while Correct still owns the analysis
-        // transaction. Leaving lastObserved untouched makes the next timer tick
-        // rebuild the newly committed profile from retained spectra using the
-        // user's latest setting.
-        if (analysisBusy_.load(std::memory_order_acquire)) return;
-
-        lastObservedMatchModeIndex_.store(requested, std::memory_order_release);
-        if (hasProfile_.load(std::memory_order_acquire))
-        {
-            setStatus(tonetrace::capture::Status::Analyzing);
-            queueAnalysisJob(AnalysisJobKind::RebuildProfile);
-        }
-    }
 }
 
 void ToneTraceProcessor::consumeWorkflowParameterChange()
@@ -1636,34 +1696,17 @@ void ToneTraceProcessor::consumeDeferredWorkflowCommand()
 
 void ToneTraceProcessor::consumeCorrectionSettingChanges()
 {
+    // Leave changes pending while Correct owns the analysis transaction.
+    if (analysisBusy_.load(std::memory_order_acquire)) return;
     const auto current = currentObservedCorrectionSettings();
-
-    bool changed = false;
+    const bool modeChanged = !captureActive() && profileActive()
+        && matchModeIndex() != lastObservedMatchModeIndex_.load();
+    bool changed = modeChanged;
     for (std::size_t i = 0; i < current.size(); ++i)
         changed = changed || std::abs(current[i] - lastObservedCorrectionSettings_[i]) > 0.0005;
     if (!changed) return;
-
-    // A setting edited during Correct remains pending and is rebuilt against the
-    // newly committed profile rather than being marked observed prematurely.
-    if (analysisBusy_.load(std::memory_order_acquire)) return;
-
-    const int oldResolution = std::max(1, static_cast<int>(std::lround(lastObservedCorrectionSettings_[2])));
-    const int newResolution = std::max(1, static_cast<int>(std::lround(current[2])));
-    if (oldResolution != newResolution)
-    {
-        double low = 20.0, high = 20000.0;
-        if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
-        {
-            low = snapshot->uncappedModel.analysisLowHz;
-            high = snapshot->uncappedModel.analysisHighHz;
-        }
-        const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        manualGains_ = tonetrace::resampleManualGains(
-            manualGains_, static_cast<std::size_t>(newResolution), low, high);
-    }
-
-    for (std::size_t i = 0; i < current.size(); ++i)
-        lastObservedCorrectionSettings_[i].store(current[i]);
+    if (modeChanged && current[3] < current[4])
+        setStatus(tonetrace::capture::Status::Analyzing);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
 }
 
@@ -1763,7 +1806,7 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
         if (continuousValue(tonetrace::product::kCorrectionRangeLowIndex)
             >= continuousValue(tonetrace::product::kCorrectionRangeHighIndex))
         {
-            setWorkflowStepFromEngine(2);
+            setWorkflowStepFromEngine(workflowForPhase());
             requestWarningTone();
             return;
         }
@@ -1771,7 +1814,7 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
             || !targetCorrectable_.load(std::memory_order_acquire))
         {
             captureBlocked_.store(true, std::memory_order_release);
-            setWorkflowStepFromEngine(2);
+            setWorkflowStepFromEngine(workflowForPhase());
             setStatus(tonetrace::capture::Status::InvalidCapture);
             requestWarningTone();
             return;
@@ -1802,7 +1845,7 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
         }
         else
         {
-            setWorkflowStepFromEngine(3);
+            setWorkflowStepFromEngine(workflowForPhase());
             setStatus(tonetrace::capture::Status::InvalidCapture);
         }
         return;
@@ -1931,7 +1974,7 @@ void ToneTraceProcessor::performConfirmedReset()
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_.clear();
         pendingCoreStateFrozen_ = false;
-        pendingCoreNeedsRebuild_ = false;
+        pendingManual_.reset();
         pendingCoreConfidence_ = 0.0;
     }
 
@@ -2086,7 +2129,7 @@ tonetrace::capture::MatchMode ToneTraceProcessor::currentMatchMode() const noexc
     return tonetrace::capture::matchModeFromIndex(matchModeIndex());
 }
 
-tonetrace::jucebridge::CorrectionSettings ToneTraceProcessor::currentCorrectionSettings() const noexcept
+tonetrace::jucebridge::CorrectionSettings ToneTraceProcessor::currentCorrectionSettings() const
 {
     tonetrace::jucebridge::CorrectionSettings settings;
     settings.mode = releasedMatchMode(currentMatchMode());
@@ -2187,18 +2230,41 @@ tonetrace::AudioBuffer ToneTraceProcessor::copyCaptureAudio(
     return audio;
 }
 
+// Compare after installing the accepted state, including automation that
+// arrived between a pre-prepare restore and prepareToPlay. Legacy Ready
+// projects have no applied manual record and start from identity.
+void ToneTraceProcessor::reconcileAppliedCorrection()
+{
+    std::optional<tonetrace::IrRenderSettings> manual;
+    const auto learned = correctionController_.snapshotCopy(&manual);
+    hasProfile_.store(learned != nullptr, std::memory_order_release);
+    const auto rate = correctionController_.sampleRate();
+    tailSeconds_.store(learned ? learned->renderSettings.durationSeconds
+                       : manual ? std::max(64.0, std::ceil(rate * manual->durationSeconds)) / rate : 0.0);
+
+    if (analysisBusy()) return;
+    auto requested = currentCorrectionSettings();
+    if (correctionMatches(requested, learned.get(), manual)
+        && requested.manualGains.size() == static_cast<std::size_t>(requested.resolution)) return;
+    if (learned && requested.rangeLowHz < requested.rangeHighHz)
+        setStatus(tonetrace::capture::Status::SetupChanged);
+    queueAnalysisJob(AnalysisJobKind::RebuildProfile, std::move(requested));
+}
+
 void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind)
+{
+    queueAnalysisJob(kind, currentCorrectionSettings());
+}
+
+void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind, tonetrace::jucebridge::CorrectionSettings settings)
 {
     AnalysisJob job;
     job.kind = kind;
     job.epoch = analysisEpoch_.load(std::memory_order_acquire);
-    job.settings = currentCorrectionSettings();
-    if (kind == AnalysisJobKind::RebuildProfile && job.settings.rangeLowHz >= job.settings.rangeHighHz)
-        return;
-
+    job.settings = std::move(settings);
     {
         const std::lock_guard<std::mutex> lock(analysisMutex_);
-        if (analysisThreadExit_) return;
+        if (analysisThreadExit_ || !jobStillCurrent(job)) return;
         // A pending Analyze job is structural and may not be replaced by a
         // post-profile rebuild. Rebuilds, however, intentionally coalesce to
         // the latest parameter snapshot.
@@ -2206,7 +2272,28 @@ void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind)
             && pendingAnalysisJob_->kind == AnalysisJobKind::AnalyzeCaptured
             && kind == AnalysisJobKind::RebuildProfile)
             return;
-        pendingAnalysisJob_ = job;
+        // Record the exact values being queued. Sampling the host a second
+        // time here can lose a rapid automation reversal until another edit.
+        auto& request = job.settings;
+        const auto count = static_cast<std::size_t>(request.resolution);
+        if (request.manualGains.size() != count)
+        {
+            const auto [low, high] = bandFrequencyRangeHz();
+            const std::lock_guard<std::mutex> manualLock(manualStateMutex_);
+            manualGains_ = tonetrace::resampleManualGains(manualGains_, count, low, high);
+            request.manualGains = manualGains_;
+        }
+        const std::array<double, 7> observed {
+            request.maximumCorrectionDb, request.correctionStrength,
+            static_cast<double>(request.resolution), request.rangeLowHz, request.rangeHighHz,
+            request.correctionSharpness, request.fullCorrectionRange ? 1.0 : 0.0
+        };
+        lastObservedMatchModeIndex_.store(static_cast<int>(request.mode));
+        for (std::size_t i = 0; i < observed.size(); ++i)
+            lastObservedCorrectionSettings_[i].store(observed[i]);
+        if (kind == AnalysisJobKind::RebuildProfile && request.rangeLowHz >= request.rangeHighHz)
+            return;
+        pendingAnalysisJob_ = std::move(job);
         rebuildState_.store(kind == AnalysisJobKind::RebuildProfile ? RebuildState::pending : RebuildState::settled);
     }
     analysisCv_.notify_one();
@@ -2311,8 +2398,8 @@ void ToneTraceProcessor::finishAnalyzeJob(
     const AnalysisJob& job,
     const tonetrace::jucebridge::CorrectionResult& result)
 {
-    if (!jobStillCurrent(job))
-        return;
+    const std::lock_guard<std::mutex> lock(analysisMutex_);
+    if (!jobStillCurrent(job)) return;
 
     if (result.accepted)
     {
@@ -2340,12 +2427,10 @@ void ToneTraceProcessor::finishRebuildJob(
     const AnalysisJob& job,
     const tonetrace::jucebridge::CorrectionResult& result)
 {
-    {
-        const std::lock_guard<std::mutex> lock(analysisMutex_);
-        if (!jobStillCurrent(job)) return;
-        if (!pendingAnalysisJob_)
-            rebuildState_.store(result.accepted ? RebuildState::settled : RebuildState::failed);
-    }
+    const std::lock_guard<std::mutex> lock(analysisMutex_);
+    if (!jobStillCurrent(job)) return;
+    if (!pendingAnalysisJob_)
+        rebuildState_.store(result.accepted ? RebuildState::settled : RebuildState::failed);
     if (result.accepted)
     {
         const bool learnedProfile = correctionController_.hasProfile();
@@ -2377,9 +2462,9 @@ bool ToneTraceProcessor::jobStillCurrent(const AnalysisJob& job) const noexcept
 
 void ToneTraceProcessor::invalidateAnalysisWork() noexcept
 {
+    const std::lock_guard<std::mutex> lock(analysisMutex_);
     analysisEpoch_.fetch_add(1, std::memory_order_acq_rel);
     analysisBusy_.store(false, std::memory_order_release);
-    const std::lock_guard<std::mutex> lock(analysisMutex_);
     pendingAnalysisJob_.reset();
     rebuildState_.store(RebuildState::settled);
 }
@@ -2446,11 +2531,15 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
     // snapshot. Otherwise the controller's cache returns the last validated
     // profile immediately, even if a new analysis is currently in progress.
     std::string coreState;
+    std::optional<tonetrace::IrRenderSettings> appliedManual;
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         coreState = pendingCoreState_;
+        appliedManual = pendingManual_;
     }
-    if (coreState.empty()) coreState = correctionController_.saveProjectState();
+    if (coreState.empty()) coreState = correctionController_.saveProjectState(&appliedManual);
+    if (appliedManual)
+        state.setProperty("appliedManual", juce::String(serializeAppliedManual(appliedManual)), nullptr);
     state.setProperty("coreState",
         juce::String::fromUTF8(coreState.data(), static_cast<int>(coreState.size())), nullptr);
 
@@ -2592,10 +2681,17 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     // Parse/validate the whole released project snapshot before touching the live
     // renderer or JUCE parameters. A malformed state therefore changes nothing.
+    std::optional<tonetrace::IrRenderSettings> appliedManual;
     tonetrace::RestoredProjectState parsedCore;
     try
     {
         parsedCore = tonetrace::deserializeProjectState(coreState);
+        if (state.hasProperty("appliedManual"))
+        {
+            if (parsedCore.snapshot || !parseAppliedManual(
+                state.getProperty("appliedManual").toString().toStdString(), appliedManual.emplace()))
+                return false;
+        }
     }
     catch (const std::exception&)
     {
@@ -2620,12 +2716,22 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
             - static_cast<double>(stateParameters_[index].parameter->getValue())) <= 1.0e-6;
     }
 
+    std::optional<tonetrace::IrRenderSettings> currentManual;
     std::string currentCoreState;
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         currentCoreState = pendingCoreState_;
+        currentManual = pendingManual_;
     }
-    if (currentCoreState.empty()) currentCoreState = correctionController_.saveProjectState();
+    if (currentCoreState.empty()) currentCoreState = correctionController_.saveProjectState(&currentManual);
+    if (parametersEquivalent)
+    {
+        const auto [low, high] = bandFrequencyRangeHz();
+        parametersEquivalent = restoredSolo == soloSelection()
+            && serializeAppliedManual(appliedManual) == serializeAppliedManual(currentManual)
+            && serializeManualGains(restoredManualGains) == serializeManualGains(
+                tonetrace::resampleManualGains(manualGainsCopy(), static_cast<std::size_t>(bandCount()), low, high));
+    }
 
     if (tonetrace::capture::shouldPreserveCaptureForEquivalentStateEcho(
             phase_.load(std::memory_order_acquire), parametersEquivalent,
@@ -2638,37 +2744,6 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
                    parsedCore.snapshot->target.confidence)
         : 0.0;
 
-    // The outer JUCE controls can legitimately be newer than the controller's
-    // cached last-known-good profile if a host saved during a coalesced rebuild.
-    // Preserve that state and rebuild from retained spectra after restore rather
-    // than rejecting it as inconsistent.
-    const auto restoredActual = [this, &restored](std::size_t index)
-    {
-        return static_cast<double>(continuousParameters_[index]->convertFrom0to1(restored[index]));
-    };
-    constexpr std::size_t matchModeStateIndex = tonetrace::product::kImplementedContinuousControls.size();
-    const int restoredModeIndex = static_cast<int>(std::lround(
-        matchMode_->convertFrom0to1(restored[matchModeStateIndex])));
-    constexpr std::size_t firstToggleStateIndex = matchModeStateIndex + 1;
-    const bool restoredFullRange = toggleParameters_[tonetrace::product::kFullCorrectionRangeIndex]
-        ->convertFrom0to1(restored[firstToggleStateIndex + tonetrace::product::kFullCorrectionRangeIndex]) >= 0.5F;
-    bool needsRebuild = false;
-    if (frozen)
-    {
-        const auto& snap = *parsedCore.snapshot;
-        const auto outerMode = releasedMatchMode(tonetrace::capture::matchModeFromIndex(restoredModeIndex));
-        const double restoredMaximum = restoredFullRange ? 60.0
-            : restoredActual(tonetrace::product::kMaximumCorrectionIndex);
-        needsRebuild = snap.matchSettings.mode != outerMode
-            || snap.matchSettings.resolution != static_cast<int>(std::lround(restoredActual(tonetrace::product::kCorrectionResolutionIndex)))
-            || std::abs(snap.matchSettings.maximumCorrectionDb - restoredMaximum) > 0.0005
-            || std::abs(snap.renderSettings.correctionStrength - restoredActual(tonetrace::product::kCorrectionStrengthIndex)) > 0.0005
-            || std::abs(snap.renderSettings.correctionSharpness - restoredActual(tonetrace::product::kCorrectionSharpnessIndex)) > 0.0005
-            || std::abs(snap.renderSettings.rangeLowHz - restoredActual(tonetrace::product::kCorrectionRangeLowIndex)) > 0.0005
-            || std::abs(snap.renderSettings.rangeHighHz - restoredActual(tonetrace::product::kCorrectionRangeHighIndex)) > 0.0005
-            || snap.renderSettings.manualGains != restoredManualGains;
-    }
-
     stateRestoreBusy_.store(true, std::memory_order_release);
     struct RestoreRelease
     {
@@ -2677,13 +2752,11 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     } restoreRelease { stateRestoreBusy_ };
     invalidateAnalysisWork();
 
-    bool coreAccepted = true;
     const bool corePrepared = correctionController_.sampleRate() > 0;
     if (corePrepared)
     {
-        const auto result = correctionController_.restoreProjectState(coreState);
-        coreAccepted = result.accepted;
-        if (!coreAccepted)
+        const auto result = correctionController_.restoreProjectState(coreState, appliedManual);
+        if (!result.accepted)
         {
             setStatus(result.issue == tonetrace::ProfileIssue::RendererBusy
                 ? tonetrace::capture::Status::RendererBusy
@@ -2693,7 +2766,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_.clear();
         pendingCoreStateFrozen_ = false;
-        pendingCoreNeedsRebuild_ = false;
+        pendingManual_.reset();
         pendingCoreConfidence_ = 0.0;
     }
     else
@@ -2701,13 +2774,8 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_ = coreState;
         pendingCoreStateFrozen_ = frozen;
-        pendingCoreNeedsRebuild_ = needsRebuild;
+        pendingManual_ = appliedManual;
         pendingCoreConfidence_ = restoredConfidence;
-    }
-
-    if (!coreAccepted)
-    {
-        return false;
     }
 
     // Validation is complete. The scope guard also releases workflow commands
@@ -2741,29 +2809,19 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         importedTarget_.reset();
     }
 
-    hasProfile_.store(frozen, std::memory_order_release);
-    tailSeconds_.store(frozen ? parsedCore.snapshot->renderSettings.durationSeconds : 0.0,
-                       std::memory_order_release);
-
     if (frozen)
-    {
         applyRestoredFrozenWorkflow(restoredConfidence);
-        if (needsRebuild && corePrepared)
-        {
-            setStatus(tonetrace::capture::Status::SetupChanged);
-            queueAnalysisJob(AnalysisJobKind::RebuildProfile);
-        }
-    }
+    else
+        resetWorkflowToReadyForStateLoad();
+
+    if (corePrepared)
+        reconcileAppliedCorrection();
     else
     {
-        resetWorkflowToReadyForStateLoad();
-        const auto manual = manualGainsCopy();
-        if (corePrepared && std::any_of(manual.begin(), manual.end(),
-                [](double value) { return std::abs(value) > 1.0e-9; }))
-            queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+        hasProfile_.store(frozen, std::memory_order_release);
+        tailSeconds_.store(frozen ? parsedCore.snapshot->renderSettings.durationSeconds
+                           : appliedManual ? appliedManual->durationSeconds : 0.0);
     }
-
-    synchronizeObservedControlState();
     bumpReportRevision();
     sendChangeMessage();
     return true;

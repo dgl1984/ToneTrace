@@ -17,7 +17,7 @@ Changes to Tone Trace EQ, with the newest first.
 
 ### Solo a band or a whole page
 
-- Focus a band and press **S** to hear it in isolation. To solo the whole page instead, start from the page selector. Press **L** to lock the listening range while you explore other bands.
+- Focus a band and press **S** to hear it in isolation. To solo the whole page, start from the page selector with Trace off. Press **L** to lock the listening range while you explore other bands.
 - **Solo affects renders and stays active when you close the editor.** Your project remembers both Solo and Lock. Press **S** again to return to the full mix.
 - Press **I** while Solo is active to export either the soloed range or the full Correction as a WAV impulse response.
 
@@ -76,7 +76,7 @@ Tone Trace 1.2 makes the editor easier to read and navigate, brings spectrum rep
 
 ### Automation compatibility
 
-Correction Gain, Emergency Clip Guard, notification level and enable, and Bypass remain automatable. Matching settings and workflow commands require background work and are no longer advertised as automatable. Their saved values and parameter IDs remain unchanged. Existing automation lanes for those controls may behave differently; use static settings and wait for analysis to finish before offline rendering. See the manual for the complete list.
+In 1.2, Correction Gain, Emergency Clip Guard, notification level and enable, and Bypass supported automation. Version 1.3 restored automation for Maximum Correction, Strength, both frequency limits, Q / Sharpness and Full Correction Range. See the manual for current parameter support.
 
 ## [1.1.0] - 2026-10-03
 

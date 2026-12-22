@@ -143,8 +143,9 @@ public:
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableReference() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> exportableTarget() const;
     [[nodiscard]] std::optional<tonetrace::SpectrumCapture> preMatchTargetCaptureCopy() const;
-    [[nodiscard]] juce::String manualImpulseExportError() const;
-    [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse(juce::String* error = nullptr) const;
+    [[nodiscard]] juce::String correctionExportError() const;
+    [[nodiscard]] std::optional<tonetrace::AudioBuffer> exportableImpulseResponse(
+        juce::String* error = nullptr, tonetrace::monitor::Range range = {}) const;
     // The learned correction, on request with everything the user changed about it.
     [[nodiscard]] std::optional<tonetrace::jucebridge::ModelFile> exportableModel(bool withEdits) const;
     // Whether the two differ, so that the user has to choose.
@@ -230,7 +231,7 @@ private:
     [[nodiscard]] bool captureBuffersReadyForMode(tonetrace::capture::MatchMode mode) const noexcept;
     [[nodiscard]] tonetrace::capture::MatchMode currentMatchMode() const noexcept;
 
-    [[nodiscard]] tonetrace::jucebridge::CorrectionSettings currentCorrectionSettings() const noexcept;
+    [[nodiscard]] tonetrace::jucebridge::CorrectionSettings currentCorrectionSettings() const;
     [[nodiscard]] std::pair<double, double> currentTransferRangeHz(
         double fallbackLowHz, double fallbackHighHz) const noexcept;
     [[nodiscard]] std::array<double, 7> currentObservedCorrectionSettings() const noexcept;
@@ -241,7 +242,17 @@ private:
     [[nodiscard]] static tonetrace::AudioBuffer copyCaptureAudio(
         const tonetrace::capture::CaptureBuffer& capture, int sampleRate);
 
+    struct ExportCorrection
+    {
+        std::unique_ptr<tonetrace::ProfileSnapshot> learned;
+        tonetrace::IrRenderSettings render;
+        double maximumCorrectionDb = 0;
+        bool fullCorrectionRange = false;
+    };
+    juce::String captureExportCorrection(ExportCorrection&) const;
+    void reconcileAppliedCorrection();
     void queueAnalysisJob(AnalysisJobKind kind);
+    void queueAnalysisJob(AnalysisJobKind kind, tonetrace::jucebridge::CorrectionSettings settings);
     void analysisThreadMain();
     void runAnalyzeJob(const AnalysisJob& job);
     void runRebuildJob(const AnalysisJob& job);
@@ -357,7 +368,7 @@ private:
     std::mutex pendingStateMutex_;
     std::string pendingCoreState_;
     bool pendingCoreStateFrozen_ = false;
-    bool pendingCoreNeedsRebuild_ = false;
+    std::optional<tonetrace::IrRenderSettings> pendingManual_;
     double pendingCoreConfidence_ = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToneTraceProcessor)

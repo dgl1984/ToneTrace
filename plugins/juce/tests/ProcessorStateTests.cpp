@@ -214,6 +214,8 @@ tonetrace::CorrectionModel flatFrozenModel()
     return model;
 }
 
+#include "CorrectionRecallTests.inc"
+
 tonetrace::SpectrumCapture makeSpectrum(double lowHz, double midHz, double highHz,
                                          double lowDb, double midDb, double highDb)
 {
@@ -255,6 +257,7 @@ void testMatchDetail()
         processor.prepareToPlay(48000, 256);
         processor.setToggleFromUi(kToneNotificationsIndex, false);
         processor.setMatchModeFromUi(mode);
+        waitForCorrection(processor);
         auto target = makeSpectrum(20, 1000, 20000, -20, -20, -20);
         target.points.clear();
         auto reference = target;
@@ -526,6 +529,24 @@ void testBandDisplaySnapshotConsistency()
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     require(processor.getTailLengthSeconds() > 0.0,
             "manual-only correction reported zero tail length while an FIR was active");
+    processor.releaseResources();
+}
+
+void testPrematureWorkflowCommands()
+{
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000.0, 512);
+    for (int step : { 3, 4 })
+    {
+        processor.setWorkflowFromUi(step);
+        require(processor.workflowStep() == 0 && !processor.profileActive() && !processor.captureActive(),
+                "Rejected workflow command advanced the visible step from Ready");
+        auto& hostStep = processor.workflowParameter();
+        hostStep.setValueNotifyingHost(hostStep.convertTo0to1(static_cast<float>(step)));
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
+        require(hostStep.get() == 0.0f && !processor.profileActive() && !processor.captureActive(),
+                "Host workflow request advanced the visible or audible state from Ready");
+    }
     processor.releaseResources();
 }
 
@@ -1058,6 +1079,8 @@ void testGuardDuringBypass()
             "guard clipped fully bypassed input");
 }
 
+#include "EditorTransactionTests.inc"
+
 void testManualImpulseRange()
 {
     using namespace tonetrace::product;
@@ -1080,7 +1103,8 @@ void testManualImpulseRange()
                 "invalid manual range must explain how to fix the export");
     }
     processor.setContinuousFromUi(kCorrectionRangeHighIndex, 5000.0);
-    require(processor.manualImpulseExportError().isEmpty(), "valid manual export blocked");
+    waitForCorrection(processor);
+    require(processor.correctionExportError().isEmpty(), "valid manual export blocked");
     require(processor.exportableImpulseResponse().has_value(), "valid manual IR failed after range repair");
 }
 
@@ -1610,12 +1634,6 @@ void testConcurrentHostParameterChanges()
 void testModelExportWithEdits()
 {
     using namespace tonetrace::product;
-    const auto settle = [](ToneTraceProcessor& processor)
-    {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
-        do juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
-        while (processor.analysisBusy() && std::chrono::steady_clock::now() < deadline);
-    };
     const auto heard = [](const ToneTraceProcessor& processor)
     {
         const auto audio = processor.exportableImpulseResponse();
@@ -1643,7 +1661,7 @@ void testModelExportWithEdits()
     require(!source.correctionHasEdits() && !source.exportableModel(true).has_value(),
             "edits were reported without a correction");
     require(source.importModel(model).ok, "model import failed");
-    settle(source);
+    waitForCorrection(source);
     require(!source.correctionHasEdits(), "an untouched correction was reported as edited");
     require(!source.exportableReference() && !source.exportableTarget(), "synthetic spectra leaked from version 1");
     {
@@ -1676,9 +1694,9 @@ void testModelExportWithEdits()
     source.setContinuousFromUi(kMaximumCorrectionIndex, 5.0);
     source.setContinuousFromUi(kCorrectionRangeLowIndex, 60.0);
     source.setContinuousFromUi(kCorrectionRangeHighIndex, 12000.0);
-    settle(source);
+    waitForCorrection(source);
     source.setBandValueDb(13, 4.5);
-    settle(source);
+    waitForCorrection(source);
     require(source.correctionHasEdits(), "edits were not reported");
     const auto edited = heard(source);
     require(!same(learned, edited), "the edits changed nothing");
@@ -1701,7 +1719,7 @@ void testModelExportWithEdits()
     target.setContinuousFromUi(kCorrectionRangeHighIndex, 40.0);
     require(target.importModel(withEdits.model, &*withEdits.edits).ok, "model with edits was refused");
     require(same(edited, heard(target)), "the edited correction sounds different after import");
-    settle(target);
+    waitForCorrection(target);
     require(same(edited, heard(target)), "the edited correction did not last");
     require(target.manualGainsCopy() == source.manualGainsCopy(), "band edits changed");
     for (const auto index : { kMaximumCorrectionIndex, kCorrectionStrengthIndex, kCorrectionResolutionIndex,
@@ -1717,7 +1735,7 @@ void testModelExportWithEdits()
     plain.prepareToPlay(48000.0, 512);
     plain.setToggleFromUi(kToneNotificationsIndex, false);
     require(plain.importModel(learnedOnly.model).ok, "learned model was refused");
-    settle(plain);
+    waitForCorrection(plain);
     require(same(learned, heard(plain)), "the learned correction changed");
 
     auto wrongBands = *withEdits.edits;
@@ -1736,6 +1754,7 @@ void testManualModelRoundTrip()
     require(target.importModel(flatFrozenModel()).ok, "manual replacement fixture failed");
     require(!source.exportableModel(false), "empty model export");
     source.setBandValueDb(13, -57);
+    waitForCorrection(source);
     const auto file = source.exportableModel(false);
     require(file && file->edits && file->edits->manualOnly && !source.correctionHasEdits(), "manual export offered learned-only");
     auto edited = *file;
@@ -1757,6 +1776,7 @@ void testManualModelRoundTrip()
     require(again->edits->correctionGainDb == 0, "unity gain drifted");
     source.setBandValueDb(13, 0);
     source.setContinuousFromUi(tonetrace::product::kCorrectionGainIndex, 3);
+    waitForCorrection(source);
     const auto gainOnly = source.exportableModel(false);
     require(gainOnly && gainOnly->edits && target.importModel(gainOnly->model, &*gainOnly->edits).ok
             && std::abs(target.graphRenderSettings().correctionGainDb - 3) < 1e-5, "gain-only model lost trim");
@@ -1914,6 +1934,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     testEditorTransactions();
     testMatchDetail();
+    testCorrectionRecallAudit();
     testManualModelRoundTrip();
     testSoloLifetimeAndReading();
     testModelExportWithEdits();
@@ -2074,12 +2095,14 @@ int main()
     navigation.releaseResources();
 
     testImportedReferenceWithLiveTarget();
+    testPrematureWorkflowCommands();
     testRepeatedWorkflowStepRestartsCapture();
     testTransferParity();
     testBandDisplaySnapshotConsistency();
     testReferenceReportAtCaptureFull(false);
     testReferenceReportAtCaptureFull();
     testRestoredEditorControls();
+    testEditorAudit();
     testManualImpulseRange();
     testFindBandFocus();
     testReopenBandFocus();

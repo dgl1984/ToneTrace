@@ -252,7 +252,7 @@ Require-Text $editor '.withInitiallySelectedItem(1)' 'Transfer menus must initia
 Require-Text $editor 'void focusInitialControl()' 'Options dialog must expose an explicit initial-focus path.'
 Require-Text $editor 'toneNotifications_.grabKeyboardFocus();' 'Options must initially focus Tone Notifications.'
 Require-Text $editor 'optionsContent->focusInitialControl();' 'Options dialog launch must move keyboard focus into the dialog immediately.'
-Require-Text $editor 'curveReadout_.setText(text, juce::dontSendNotification);' 'Transfer results must be visible as well as announced.'
+Require-Text $editor 'curveReadout_.setContent(text, false);' 'Transfer results must be visible as well as announced.'
 Require-Text $editor 'case 4: safe->chooseExport(3); break;' 'Export model menu selection must reach the model exporter.'
 Require-Text $editor 'case 3: safe->chooseImport(2); break;' 'Import model menu selection must reach the model importer.'
 Require-Text $editor 'A Tone Trace file chooser is already open.' 'Transfer actions must reject overlapping file choosers explicitly.'
@@ -307,7 +307,7 @@ Require-Text $editor 'NativeMessageBox::showOkCancelBox' 'Manual-only IR export 
 Require-Text $editor 'Reset Tone Trace EQ?' 'Reset confirmation must retain the released product title.'
 Require-Text $editor 'manual band edits, Correction Gain, and current capture state.' 'Reset confirmation must disclose every released destructive reset effect.'
 Require-Text $editor 'No learned match is available. Export the impulse response of the manually created curve?' 'Manual-only IR warning title must contain the complete decision.'
-Require-Text $editor 'processor_.manualImpulseExportError()' 'Manual IR availability must be checked before opening the confirmation.'
+Require-Text $editor 'processor_.correctionExportError()' 'Correction availability must be checked before opening the export confirmation.'
 $irStart = $editor.IndexOf('void ToneTraceEditor::chooseImpulse(')
 $irEnd = $editor.IndexOf('void ToneTraceEditor::chooseExportAfterConfirmation(')
 if ($irStart -lt 0 -or $irEnd -le $irStart) { throw 'Cannot locate manual IR confirmation.' }
@@ -387,12 +387,12 @@ Reject-Text $processor 'stateParameters_.push_back({ juce::Identifier(workflowSp
 Require-Text $controller 'cachedProjectState_' 'State save must use the last validated profile cache.'
 Require-Text $controller 'stateCacheMutex_' 'Cached state access must be serialized independently of long analysis.'
 Require-Text $processor 'SetupChanged' 'Outer-control/newer-than-profile state must restore visibly and rebuild rather than disappear.'
-Require-Text $processor 'constexpr std::size_t matchModeStateIndex = tonetrace::product::kImplementedContinuousControls.size();' 'State restore must address Match Mode explicitly after adding new parameters.'
+Require-Text $controllerHeader 'std::optional<IrRenderSettings>* manual' 'Saving requested controls must also preserve the accepted manual render settings.'
 Reject-Text $processor 'matchMode_->convertFrom0to1(restored.back())' 'State restore must not assume Match Mode is the last persisted parameter.'
 Require-Text $controllerTests 'malformed restore changed the cached last-known-good state' 'Malformed-restore atomicity regression test missing.'
 Require-Text $controllerTests 'concurrent save returned a partial/unparseable state' 'Concurrent cached-state regression test missing.'
 
-$saveStateStart = $controller.IndexOf('std::string CorrectionController::saveProjectState() const')
+$saveStateStart = $controller.IndexOf('std::string CorrectionController::saveProjectState(')
 $saveStateEnd = $controller.IndexOf('void CorrectionController::refreshCachedStateLocked', $saveStateStart)
 if ($saveStateStart -lt 0 -or $saveStateEnd -le $saveStateStart) { throw 'Could not isolate CorrectionController::saveProjectState.' }
 $saveStateText = $controller.Substring($saveStateStart, $saveStateEnd - $saveStateStart)
