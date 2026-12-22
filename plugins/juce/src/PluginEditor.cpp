@@ -74,7 +74,7 @@ public:
             "FILES AND SETTINGS\n"
             "I    Export impulse response\n"
             "E    Export correction model or manual EQ\n"
-            "M    Select mode\nShift+M    Import model\n"
+            "M    Import model\nShift+M    Select mode\n"
             "O    Options\n"
             "H    Keyboard help\n\n"
             "BAND CONTROLS\n"
@@ -320,7 +320,7 @@ ToneTraceEditor::ToneTraceEditor(ToneTraceProcessor& processor)
     : AudioProcessorEditor(&processor),
       processor_(processor),
       pageSelector_(*this),
-      selectModeButton_("Select mode - Graphic EQ", "Open the capture workflow menu. Shortcut M. Use arrow keys to choose a command and Return to activate it."),
+      selectModeButton_("Select mode - Graphic EQ", "Open the capture workflow menu. Shortcut Shift+M. Use arrow keys to choose a command and Return to activate it."),
       statusField_(
           "Workflow status and progress",
           "Read-only workflow status, last action, accepted-audio time, confidence, and curve drift.",
@@ -1312,7 +1312,10 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
     const int code = key.getKeyCode();
     if (mods.isShiftDown() && (code == 'M' || code == 'm'))
     {
-        chooseImport(2);
+        pageSelector_.selectPageProgrammatically(0);
+        resized();
+        selectModeButton_.grabKeyboardFocus();
+        showWorkflowMenu();
         return true;
     }
     if (!key.getModifiers().isShiftDown())
@@ -1349,12 +1352,7 @@ bool ToneTraceEditor::keyPressed(const juce::KeyPress& key, juce::Component* ori
             case 'C': jumpExtreme(false); return true;
             case 'I': chooseExport(0); return true;
             case 'E': chooseExport(3); return true;
-            case 'M':
-                pageSelector_.selectPageProgrammatically(0);
-                resized();
-                selectModeButton_.grabKeyboardFocus();
-                showWorkflowMenu();
-                return true;
+            case 'M': chooseImport(2); return true;
             case 'O': showOptionsDialog(); return true;
             case 'H': showKeyboardHelp(); return true;
         }

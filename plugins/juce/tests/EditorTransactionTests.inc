@@ -200,7 +200,7 @@ void testEditorAudit()
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             require(!IsWindow(popup), "Windows workflow menu ignored keyboard input");
         });
-        key(accept ? Key::returnKey : 'M');
+        key(accept ? Key::returnKey : 'M', accept ? 0 : Mods::shiftModifier);
         keyboard.join();
         pump();
     };
@@ -212,7 +212,7 @@ void testEditorAudit()
    #else
     editor.setSnapshotPage(3);
     band->grabKeyboardFocus();
-    key('M');
+    key('M', Mods::shiftModifier);
     auto* menu = juce::Component::getCurrentlyModalComponent();
     require(menu && menu->getPeer(), "workflow popup did not open");
     require(menu->getPeer()->handleKeyPress(Key(Key::escapeKey)), "workflow menu ignored Escape");
