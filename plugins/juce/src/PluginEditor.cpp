@@ -6,6 +6,14 @@
 #include "ui/ToneTraceDesignSystem.h"
 #include "ui/ToneTraceBandPageLayout.h"
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #undef small // Windows RPC headers define small as char.
+#endif
+
 #include <filesystem>
 
 #include <algorithm>
@@ -1845,26 +1853,40 @@ void ToneTraceEditor::showWorkflowMenu()
     const bool learn = idle && processor_.referenceReady();
     const bool correct = idle && phase == Phase::CapturingTarget && processor_.targetReady();
     const bool freeze = idle && phase == Phase::Preview && processor_.profileActive();
-    juce::PopupMenu menu;
-    menu.addItem(1, "Learn Reference", idle);
-    menu.addItem(2, "Learn Target", learn);
-    menu.addItem(3, "Correct Target", correct);
-    menu.addItem(4, "Freeze Correction", freeze);
-    const int next = freeze ? 4 : correct ? 3 : learn ? 2 : 1;
-    const auto options = juce::PopupMenu::Options()
-        .withTargetComponent(&selectModeButton_)
-        .withParentComponent(this)
-        .withInitiallySelectedItem(next)
-        .withDeletionCheck(*this);
+    const juce::StringArray names { "Learn Reference", "Learn Target", "Correct Target", "Freeze Correction" };
+    const bool enabled[] { idle, learn, correct, freeze };
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
-    menu.showMenuAsync(options, [safe](int command)
+    const auto finish = [safe](int command)
     {
         if (safe == nullptr) return;
         if (command >= 1 && command <= 4)
             safe->processor_.setWorkflowFromUi(command);
         if (safe->selectModeButton_.isShowing())
             safe->selectModeButton_.grabKeyboardFocus();
-    });
+    };
+   #if JUCE_WINDOWS
+    auto* peer = getPeer();
+    if (!peer) return;
+    const auto owner = static_cast<HWND>(peer->getNativeHandle());
+    const auto point = juce::Desktop::getInstance().getDisplays().logicalToPhysical(
+        selectModeButton_.getScreenBounds().getBottomLeft());
+    const auto menu = CreatePopupMenu();
+    if (!menu) return;
+    for (int i = 0; i < names.size(); ++i)
+        AppendMenuW(menu, MF_STRING | (enabled[i] ? MF_ENABLED : MF_GRAYED),
+                    static_cast<UINT_PTR>(i + 1), names[i].toWideCharPointer());
+    const int command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_LEFTALIGN,
+                                         point.x, point.y, owner, nullptr);
+    DestroyMenu(menu);
+    finish(command);
+   #else
+    juce::PopupMenu menu;
+    for (int i = 0; i < names.size(); ++i)
+        menu.addItem(i + 1, names[i], enabled[i]);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&selectModeButton_)
+        .withInitiallySelectedItem(freeze ? 4 : correct ? 3 : learn ? 2 : 1)
+        .withDeletionCheck(*this), finish);
+   #endif
 }
 
 void ToneTraceEditor::showImportMenu()

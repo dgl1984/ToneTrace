@@ -177,6 +177,8 @@ Require-Text $editor 'tonetrace::platform::announce' 'Invalid exact input must a
 
 # Workflow UI is real and screen-reader reachable.
 Require-Text $editorHeader 'ToneTraceCommandButton selectModeButton_' 'Workflow menu button missing.'
+Require-Text $editor 'TrackPopupMenuEx(' 'Windows workflow choices must use the keyboard-accessible native menu.'
+Require-Text (Read-Source 'tests\EditorTransactionTests.inc') 'MN_GETHMENU' 'Test the actual Windows menu exposed to assistive technology.'
 Require-Text $editor 'safe->processor_.setWorkflowFromUi(command)' 'Workflow menu commands must use the shared processor path.'
 Require-Text $editor 'selectModeButton_.setExplicitFocusOrder' 'Workflow menu must be in normal Tab order.'
 Require-Text $editor 'statusField_.hasKeyboardFocus(true)' 'Rapid telemetry updates must pause while status is being read.'

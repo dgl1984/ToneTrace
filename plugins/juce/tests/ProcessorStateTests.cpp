@@ -4,6 +4,14 @@
 #include "PluginEditor.h"
 #include "correction/ToneTraceCurveReport.h"
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #undef near // Legacy Windows macro conflicts with the numeric test helper.
+#endif
+
 #include <cmath>
 #include <cstdlib>
 #include <iostream>

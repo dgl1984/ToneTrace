@@ -158,16 +158,62 @@ void testEditorAudit()
     editor.setSnapshotPage(1);
     workflow->grabKeyboardFocus();
     require(workflow->getTitle() == "Select mode - Graphic EQ", "manual EQ workflow label");
+   #if JUCE_WINDOWS
+    const auto ownerThread = GetCurrentThreadId();
+    const auto exerciseMenu = [&](bool accept)
+    {
+        std::thread keyboard([&]
+        {
+            HWND popup = nullptr;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(4);
+            while (!popup && std::chrono::steady_clock::now() < deadline)
+            {
+                EnumThreadWindows(ownerThread, [](HWND window, LPARAM result) -> BOOL
+                {
+                    wchar_t name[64] {};
+                    GetClassNameW(window, name, 64);
+                    if (std::wstring(name) != L"#32768" || !IsWindowVisible(window)) return TRUE;
+                    *reinterpret_cast<HWND*>(result) = window;
+                    return FALSE;
+                }, reinterpret_cast<LPARAM>(&popup));
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            require(popup != nullptr, "Windows did not expose a native workflow menu");
+            const auto menu = reinterpret_cast<HMENU>(SendMessageW(popup, MN_GETHMENU, 0, 0));
+            wchar_t label[64] {};
+            GetMenuStringW(menu, 0, label, 64, MF_BYPOSITION);
+            require(std::wstring(label) == L"Learn Reference" && GetMenuItemCount(menu) == 4
+                    && (GetMenuState(menu, 1, MF_BYPOSITION) & MF_GRAYED),
+                    "native menu lost its labels or prerequisites");
+            PostMessageW(popup, WM_KEYDOWN, VK_DOWN, 0);
+            for (int i = 0; i < 100 && !(GetMenuState(menu, 0, MF_BYPOSITION) & MF_HILITE); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            require((GetMenuState(menu, 0, MF_BYPOSITION) & MF_HILITE) != 0,
+                    "Down arrow did not highlight Learn Reference");
+            PostMessageW(popup, WM_KEYDOWN, accept ? VK_RETURN : VK_ESCAPE, 0);
+            for (int i = 0; i < 200 && IsWindow(popup); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            require(!IsWindow(popup), "Windows workflow menu ignored keyboard input");
+        });
+        key(Key::returnKey);
+        keyboard.join();
+        pump();
+    };
+    exerciseMenu(false);
+    require(workflow->hasKeyboardFocus(true) && !processor.captureActive(), "menu cancel changed focus or workflow");
+    exerciseMenu(true);
+   #else
     key(Key::returnKey);
     auto* menu = juce::Component::getCurrentlyModalComponent();
-    require(menu && editor.isParentOf(menu), "workflow popup did not open");
-    menu->keyPressed(Key(Key::escapeKey));
+    require(menu && menu->getPeer(), "workflow popup did not open");
+    require(menu->getPeer()->handleKeyPress(Key(Key::escapeKey)), "workflow menu ignored Escape");
     pump();
     require(workflow->hasKeyboardFocus(true) && !processor.captureActive(), "menu cancel changed focus or workflow");
     key(Key::returnKey);
     menu = juce::Component::getCurrentlyModalComponent();
-    require(menu && menu->keyPressed(Key(Key::returnKey)), "workflow menu activation failed");
+    require(menu && menu->getPeer()->handleKeyPress(Key(Key::returnKey)), "workflow menu activation failed");
     pump();
+   #endif
     require(processor.workflowStep() == 1 && workflow->hasKeyboardFocus(true), "Learn Reference failed from popup");
     require(processor.importModel(flatFrozenModel()).ok, "workflow learned model setup");
     pump();
