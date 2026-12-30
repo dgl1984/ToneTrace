@@ -9,7 +9,7 @@ namespace colour
 inline const juce::Colour background = juce::Colour::fromRGB(18, 22, 27);
 inline const juce::Colour panel = juce::Colour::fromRGB(27, 33, 40);
 inline const juce::Colour panelRaised = juce::Colour::fromRGB(34, 41, 49);
-inline const juce::Colour border = juce::Colour::fromRGB(72, 84, 96);
+inline const juce::Colour border = juce::Colour::fromRGB(105, 121, 137);
 inline const juce::Colour grid = juce::Colour::fromRGB(52, 62, 73);
 inline const juce::Colour text = juce::Colour::fromRGB(242, 245, 248);
 inline const juce::Colour mutedText = juce::Colour::fromRGB(181, 191, 201);

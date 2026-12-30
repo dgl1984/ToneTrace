@@ -162,9 +162,8 @@ int main(int argc, char** argv) {
             require(params != nullptr && state != nullptr, "params or state extension missing");
 
             const auto paramCount = params->count(instance.p);
-            require(paramCount == 20, "unexpected parameter count");
-            constexpr clap_id ids[] = {160,120,130,140,150,190,180,270,250,110,170,240,260,100,230,195,200,210,220,280};
-
+            require(paramCount == 133, "unexpected parameter count");
+            constexpr clap_id correction[] = {160,170,120,130,140,150,190,180,280,270,260};
             clap_id gainId = CLAP_INVALID_ID;
             clap_id strengthId = CLAP_INVALID_ID;
             clap_id bypassId = CLAP_INVALID_ID;
@@ -172,9 +171,17 @@ int main(int argc, char** argv) {
             for (uint32_t i = 0; i < paramCount; ++i) {
                 clap_param_info_t info {};
                 require(params->get_info(instance.p, i, &info), "param info failed");
-                require(info.id == ids[i], "CLAP parameter ID/order changed");
-                const bool automatable = (i < 13 && i != 2 && i != 9) || i == 19;
-                require(bool(info.flags & CLAP_PARAM_IS_AUTOMATABLE) == automatable, "CLAP automation flag changed");
+                const bool band = i >= 11 && i < 131;
+                const auto expected = i < 11 ? correction[i] : band ? 1001 + i - 11 : i == 131 ? 240u : 250u;
+                require(info.id == expected, "CLAP parameter ID/order changed");
+                const bool hidden = band && i >= 41;
+                require(bool(info.flags & CLAP_PARAM_IS_HIDDEN) == hidden, "inactive band visibility");
+                require((info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0, "CLAP automation flag");
+                const auto first = band ? (i - 11) / 10 * 10 + 1 : 0;
+                const std::string group = i < 11 ? "Correction" : band
+                    ? "Bands " + std::to_string(first) + "-" + std::to_string(first + 9) : "Options";
+                require(group == info.module, "CLAP parameter group");
+                if (info.id == 260) require(info.flags & CLAP_PARAM_IS_BYPASS, "missing host bypass");
                 if (info.id == 280)
                     require(info.min_value == 0 && info.max_value == 1 && info.default_value == 1
                             && (info.flags & CLAP_PARAM_IS_STEPPED), "invalid guard enable parameter");
@@ -193,6 +200,15 @@ int main(int argc, char** argv) {
             require(bypassId != CLAP_INVALID_ID, "Bypass parameter missing");
 
             if (pass == 0) {
+                parameter(instance, params, 130, 31.0);
+                clap_param_info_t band {};
+                require(params->get_info(instance.p, 41, &band) && band.id == 1031
+                        && !(band.flags & CLAP_PARAM_IS_HIDDEN), "CLAP resolution did not reveal band");
+                require(std::string(band.module) == "Bands 31-31", "wrong partial page title");
+                parameter(instance, params, 130, 30.0);
+                require(params->get_info(instance.p, 41, &band) && (band.flags & CLAP_PARAM_IS_HIDDEN),
+                        "CLAP resolution did not hide band");
+                parameter(instance, params, 1024, -3.141);
                 parameter(instance, params, 280, 0.0);
                 parameter(instance, params, gainId, 3.0);
                 parameter(instance, params, strengthId, 0.5);
@@ -203,12 +219,19 @@ int main(int argc, char** argv) {
                 saved.position = 0; clap_istream_t input {&saved, readState};
                 require(state->load(instance.p, &input), "state load failed");
                 double val = 0.0;
+                require(params->get_value(instance.p, 1024, &val) && std::abs(val + 3.141) < 0.0005,
+                        "immediate band save and restore lost the last host write");
                 require(params->get_value(instance.p, 280, &val) && val == 0.0, "CLAP guard off lost on restore");
                 require(params->get_value(instance.p, gainId, &val) && std::abs(val - 3.0) < 0.05, "state restore gain mismatch");
                 require(params->get_value(instance.p, strengthId, &val) && std::abs(val - 0.5) < 0.05, "state restore strength mismatch");
                 require(params->get_value(instance.p, bypassId, &val) && std::abs(val - 1.0) < 0.05, "state restore bypass mismatch");
             }
 
+            const auto* render = static_cast<const clap_plugin_render_t*>(
+                instance.p->get_extension(instance.p, CLAP_EXT_RENDER));
+            const bool offline = (pass % 2) != 0;
+            require(render && render->set(instance.p, offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME),
+                    "CLAP render mode rejected");
             const double rate = std::array<double, 3>{44100.0, 48000.0, 96000.0}[pass % 3];
             instance.active = instance.p->activate(instance.p, rate, 1, 512);
             require(instance.active, "CLAP activation failed");
@@ -232,7 +255,8 @@ int main(int argc, char** argv) {
                 proc.in_events = &noEvents; proc.out_events = &outputEvents;
                 require(instance.p->process(instance.p, &proc) != CLAP_PROCESS_ERROR, "CLAP process failed");
                 for (uint32_t n = 0; n < frames; ++n) {
-                    require(std::isfinite(outL[n]) && std::isfinite(outR[n]), "non-finite audio");
+                    require(outL[n] == inL[n] && outR[n] == inR[n],
+                            "restored bypass did not preserve dry audio");
                 }
                 clock += frames;
             }
@@ -242,7 +266,7 @@ int main(int argc, char** argv) {
         }
 
         entry->deinit(); initialized = false; closeLibrary(library); library = nullptr;
-        std::cout << "PASS: CLAP binary metadata, ranges, state with partial I/O, 12 lifecycles, variable blocks, 44.1/48/96 kHz audio\n";
+        std::cout << "PASS: CLAP binary metadata, ranges, state with partial I/O, 12 realtime/offline lifecycles, dry bypass, variable blocks, 44.1/48/96 kHz audio\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

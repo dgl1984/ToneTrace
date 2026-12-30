@@ -1,5 +1,7 @@
+#include "correction/ToneTraceManualBands.h"
 #include "correction/ToneTraceModelFile.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
@@ -60,6 +62,40 @@ CorrectionEdits testEdits()
 
 int main()
 {
+    for (std::size_t count = 1; count <= 120; ++count)
+    {
+        for (std::size_t band = 0; band < 120; ++band)
+        {
+            std::vector<double> original(120);
+            original[band] = -12;
+            const auto reduced = projectBands(original, count);
+            const auto nearest = static_cast<std::size_t>(std::lround(band * (count - 1.0) / 119.0));
+            require(reduced.size() == count && reduced[nearest] == -12, "narrow cut lost");
+        }
+    }
+    for (std::size_t from = 2; from <= 120; ++from)
+        for (std::size_t to = 1; to < from; ++to)
+            for (std::size_t selected = 0; selected < to; ++selected)
+            {
+                std::vector<double> source(from, 8);
+                editBand(source, to, selected, -3);
+                const auto projected = projectBands(source, to);
+                require(projected[selected] == -3, "group edit missed destination");
+                for (std::size_t i = 0; i < from; ++i)
+                    if (nearestBand(i, from, to) != selected)
+                        require(source[i] == 8, "group edit touched an unrelated band");
+            }
+    for (double a : { -12., -6., 0., 6., 12. })
+        for (double b : { -12., -6., 0., 6., 12. })
+        {
+            const double expected = std::abs(a) == std::abs(b) ? std::min(a, b)
+                                  : std::abs(a) > std::abs(b) ? a : b;
+            require(projectBands({ a, b }, 1).front() == expected, "wrong collision winner");
+        }
+    require(projectBands({ 0, -12, 0 }, 5) == std::vector<double>({ 0, -6, -12, -6, 0 }),
+            "expansion lost depth or gaps");
+    require(projectBands({ 4 }, 120) == std::vector<double>(120, 4), "single band lost width");
+
     const auto model = testModel();
     const auto edits = testEdits();
 
@@ -84,6 +120,25 @@ int main()
                 && again.edits->rangeHighHz == edits.rangeHighHz
                 && !again.edits->fullCorrectionRange,
             "settings changed");
+    auto reduced = edits;
+    reduced.sourceBands = { 1.25, -2.1, 1.0, 0.3 };
+    const auto saved = serializeModelFile({ model, reduced });
+    require(deserializeModelFile(saved).edits->sourceBands == reduced.sourceBands,
+            "model lost source bands");
+    requireRejected(replaced(saved, "section source-bands 4\n1.25", "section source-bands 4\n2"),
+                    "inconsistent source bands");
+    requireRejected(text + "section source-bands 0\n", "empty source bands");
+
+    CorrectionEdits cross;
+    cross.manualOnly = true;
+    cross.sourceBands = { -6.234, 3.567, 1.999 };
+    cross.manualGains = projectBands(cross.sourceBands, 7);
+    cross.manualGains[2] = std::nextafter(cross.manualGains[2], 1.0);
+    const auto interchange = deserializeModelFile(serializeModelFile({ manualBase(7), cross }));
+    require(interchange.edits->sourceBands == cross.sourceBands, "rounded projection lost source");
+    cross.manualGains[2] += 1e-9;
+    require(!matchesProjection(cross.sourceBands, cross.manualGains), "accepted inconsistent trim");
+
     auto full = edits;
     full.fullCorrectionRange = true;
     require(deserializeModelFile(serializeModelFile({ model, full })).edits->fullCorrectionRange,

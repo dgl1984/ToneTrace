@@ -145,6 +145,7 @@ install(FILES
     GUI_DESIGN.md
     RELEASING.md
     CONTRIBUTING.md
+    TESTING.md
     SECURITY.md
   DESTINATION docs
   COMPONENT Release)

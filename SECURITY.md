@@ -1,8 +1,8 @@
 # Security policy
 
-## Supported version
+## Supported versions
 
-Security fixes are applied to the current 1.x release line.
+Once the 2.x release has passed final review, security fixes will apply to 2.x only. Support for 1.x will end at that point.
 
 ## Reporting a vulnerability
 

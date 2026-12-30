@@ -25,7 +25,7 @@ ToneTraceGraphSurface::ToneTraceGraphSurface()
 juce::Rectangle<float> ToneTraceGraphSurface::plotBounds() const
 {
     return getLocalBounds().toFloat().withTrimmedLeft(48).withTrimmedRight(26)
-        .withTrimmedTop(34).withTrimmedBottom(36);
+        .withTrimmedTop(compact() ? 23.0f : 34.0f).withTrimmedBottom(compact() ? 20.0f : 36.0f);
 }
 
 float ToneTraceGraphSurface::xFor(double hz) const
@@ -77,23 +77,71 @@ void ToneTraceGraphSurface::updateFromState(const tonetrace::ProfileSnapshot* sn
         for (const auto& p : snapshot->target.points)
             if (std::isfinite(p.frequencyHz) && std::isfinite(p.levelDb)) target_.push_back({p.frequencyHz, p.levelDb});
     }
-    constexpr int samples = 640;
+    const auto prepare = [](auto& points)
+    {
+        const auto earlier = [](const Point& a, const Point& b) { return a.frequencyHz < b.frequencyHz; };
+        if (!std::is_sorted(points.begin(), points.end(), earlier))
+            std::stable_sort(points.begin(), points.end(), earlier);
+        return meanOf(points);
+    };
+    referenceMean_ = prepare(reference_);
+    targetMean_ = prepare(target_);
     if (snapshot != nullptr || tonetrace::hasManualCorrection(settings) || settings.correctionGainDb != 0.0)
-        for (int i = 0; i < samples; ++i)
+    {
+        // A uniform plot can miss a narrow fader altogether. Include the
+        // exact band centres so the Trace marker also lands on the curve.
+        constexpr int samples = 640;
+        const auto count = settings.manualGains.size();
+        correction_.reserve(samples + count);
+        const auto add = [&](double hz)
         {
-            const double hz = lowHz * std::pow(highHz / lowHz, static_cast<double>(i) / (samples - 1));
-            correction_.push_back({hz, tonetrace::ui::displayedCorrectionDb(snapshot, settings, maximumCorrectionDb, hz)});
-        }
+            correction_.push_back({ hz, tonetrace::ui::displayedCorrectionDb(snapshot, settings, maximumCorrectionDb, hz) });
+        };
+        for (int i = 0; i < samples; ++i)
+            add(lowHz * std::pow(highHz / lowHz, static_cast<double>(i) / (samples - 1)));
+        for (std::size_t i = 0; i < count; ++i)
+            add(tonetrace::jucebridge::bandFrequencyHz(snapshot, i, count));
+        std::sort(correction_.begin(), correction_.end(),
+                  [](const Point& a, const Point& b) { return a.frequencyHz < b.frequencyHz; });
+    }
     rangeDb_ = 12.0;
     for (const auto* curve : { &reference_, &target_ })
     {
-        const double mean = meanOf(*curve);
+        const double mean = curve == &reference_ ? referenceMean_ : targetMean_;
         for (const auto& p : *curve) rangeDb_ = std::max(rangeDb_, std::abs(p.valueDb - mean));
     }
     for (const auto& p : correction_) rangeDb_ = std::max(rangeDb_, std::abs(p.valueDb));
     rangeDb_ = std::ceil(rangeDb_ / 6.0) * 6.0;
     rebuildPaths();
     repaint();
+}
+
+void ToneTraceGraphSurface::setLastPeak(double hz)
+{
+    if (peakHz_ == hz) return;
+    peakHz_ = hz;
+    repaint();
+}
+
+void ToneTraceGraphSurface::setInputSpectrum(const std::vector<tonetrace::analysis::Reading>& points)
+{
+    input_ = points;
+    repaint();
+}
+
+juce::String ToneTraceGraphSurface::spectrumReadout(double hz) const
+{
+    const auto nearest = [hz](const std::vector<Point>& points, double mean)
+    {
+        if (points.empty()) return juce::String("unavailable");
+        auto point = std::lower_bound(points.begin(), points.end(), hz,
+            [](const Point& p, double frequency) { return p.frequencyHz < frequency; });
+        if (point == points.end() || (point != points.begin()
+            && hz - (point - 1)->frequencyHz <= point->frequencyHz - hz))
+            --point;
+        return juce::String(point->valueDb - mean, 3) + " dB rel.";
+    };
+    return "Reference " + nearest(reference_, referenceMean_) + " | Target " + nearest(target_, targetMean_);
 }
 
 void ToneTraceGraphSurface::rebuildPaths()
@@ -112,8 +160,8 @@ void ToneTraceGraphSurface::rebuildPaths()
             else path.lineTo(x, y);
         }
     };
-    build(reference_, referencePath_, meanOf(reference_));
-    build(target_, targetPath_, meanOf(target_));
+    build(reference_, referencePath_, referenceMean_);
+    build(target_, targetPath_, targetMean_);
     const float dashes[] {4, 3};
     juce::PathStrokeType(1.4f).createDashedStroke(dashedTargetPath_, targetPath_, dashes, 2);
     build(correction_, correctionPath_, 0.0);
@@ -131,7 +179,7 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
     if (plot.getWidth() < 80 || plot.getHeight() < 30) return;
 
     // Label the three traces individually; width and dash pattern also distinguish them.
-    auto legend = bounds.reduced(14, 5).removeFromTop(24);
+    auto legend = bounds.reduced(14, compact() ? 1.0f : 5.0f).removeFromTop(compact() ? 17.0f : 24.0f);
     const auto item = [&](const juce::String& label, juce::Colour c, bool dashed, float width)
     {
         auto cell = legend.removeFromLeft(width);
@@ -144,9 +192,17 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
     };
     if (!reference_.empty()) item("Reference", colour::warning, false, 115);
     if (!target_.empty()) item("Target", targetColour, true, 95);
-    item("Correction + gain", colour::accentStrong, false, 165);
+    item(correction_.empty() ? "Flat EQ" : "Correction + gain", colour::accentStrong, false, 165);
+    const auto inputColour = juce::Colour::fromRGB(199, 164, 255);
+    if (!input_.empty()) item("Input -130 to 0 dBFS", inputColour, false, 158);
+    if (peakHz_ > 0.0)
+    {
+        g.setColour(inputColour);
+        g.drawText("Last peak " + juce::String(juce::roundToInt(peakHz_)) + " Hz",
+                   legend.removeFromLeft(145), juce::Justification::centredLeft);
+    }
     g.setColour(colour::mutedText);
-    g.drawText("Auto scale (dB)", legend, juce::Justification::centredRight);
+    g.drawText(!input_.empty() ? "EQ axis (dB)" : compact() ? "Hz / dB (auto)" : "Auto scale (dB)", legend, juce::Justification::centredRight);
 
     constexpr std::array<double, 9> frequencies {10, 30, 100, 300, 1000, 3000, 10000, 20000, 30000};
     for (double hz : frequencies)
@@ -171,6 +227,24 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
         g.drawText((db > 0 ? "+" : "") + juce::String(db, 0),
             juce::Rectangle<float>(2, y-8, 40, 16), juce::Justification::centredRight);
     }
+    if (!input_.empty())
+    {
+        juce::Path line;
+        for (const auto& point : input_)
+        {
+            const auto x = xFor(point.hz);
+            const auto y = plot.getY() + plot.getHeight() * float(std::clamp(-point.db / 130.0, 0.0, 1.0));
+            if (&point == &input_.front()) line.startNewSubPath(x, y);
+            else line.lineTo(x, y);
+        }
+        g.setColour(inputColour);
+        g.strokePath(line, juce::PathStrokeType(1.4f));
+        line.lineTo(xFor(input_.back().hz), plot.getBottom());
+        line.lineTo(xFor(input_.front().hz), plot.getBottom());
+        line.closeSubPath();
+        g.setColour(inputColour.withAlpha(0.14f));
+        g.fillPath(line);
+    }
     if (soloHigh_ > soloLow_)
     {
         const float start = xFor(soloLow_), end = xFor(soloHigh_);
@@ -183,7 +257,11 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
     g.setColour(targetColour);
     const float dashes[] {4, 3};
     g.fillPath(dashedTargetPath_);
-    g.setColour(colour::accentStrong); g.strokePath(correctionPath_, juce::PathStrokeType(2.2f));
+    g.setColour(colour::accentStrong);
+    if (correction_.empty())
+        g.drawLine(plot.getX(), plot.getCentreY(), plot.getRight(), plot.getCentreY(), 2.0f);
+    else
+        g.strokePath(correctionPath_, juce::PathStrokeType(2.2f));
     const auto marker = traceHz_ > 0.0 ? traceHz_ : cursorHz_;
     if (marker > 0)
     {
@@ -218,9 +296,19 @@ void ToneTraceGraphSurface::paint(juce::Graphics& g)
             g.fillEllipse(x - 4, y - 4, 8, 8);
         }
     }
+    if (peakHz_ > 0.0)
+    {
+        const float x = xFor(peakHz_);
+        juce::Path pointer;
+        pointer.addTriangle(x - 5, plot.getY(), x + 5, plot.getY(), x, plot.getY() + 8);
+        g.setColour(inputColour);
+        g.fillPath(pointer);
+    }
+    if (compact()) return;
     g.setColour(colour::mutedText);
     g.drawText(traceHz_ > 0 ? "Hz | Click the graph to select a band. The dot includes output gain."
-        : correction_.empty() ? "Hz | Capture a Reference to begin. Manual EQ is available on Bands."
+        : !input_.empty() ? "Hz | Input in dBFS. Vertical ticks show correction gain in dB."
+        : correction_.empty() ? "Hz | Adjust a band to shape the EQ. Press A to find sustained peaks."
         : "Hz | Spectra: relative to each mean. Correction: output dB including gain.",
         bounds.reduced(14, 1).removeFromBottom(16), juce::Justification::centredLeft);
 }

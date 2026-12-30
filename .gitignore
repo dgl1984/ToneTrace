@@ -6,6 +6,7 @@ dist/
 graphify-out/
 
 # Local release/audit work directories
+/audit-2.0/
 publish-*/
 release-*/
 

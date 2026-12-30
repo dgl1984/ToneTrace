@@ -23,6 +23,8 @@ struct CorrectionEdits
     double rangeHighHz = 30000.0;
     // Manual trim per trace band, as in IrRenderSettings::manualGains.
     std::vector<double> manualGains;
+    // Present only when the displayed bands are a projection of another grid.
+    std::vector<double> sourceBands;
 };
 
 // Manual EQ uses the same flat base and 20 Hz to 20 kHz grid as the IR renderer.

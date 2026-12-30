@@ -2,6 +2,64 @@
 
 Changes to Tone Trace EQ, with the newest first.
 
+## [2.1]
+
+### Find a frequency by listening
+
+In 2.0, you could press **F** and tell Tone Trace which frequency you wanted to work with. That's all well and good if you know what frequency you're looking for. What if you don't?
+
+- Press **A** while playing audio to search for sustained peaks. If the search finds a peak, Tone Trace normally takes you to the band nearest the strongest one.
+- Press **A** again to finish early and evaluate what Tone Trace has heard so far. Press **Escape** to cancel and keep your previous results.
+- If the sound you're trying to find is particularly short, you can always grab a small sample of it and loop it.
+- Peak search can follow modest drift and vibrato. It runs only when you ask and leaves your EQ settings alone.
+
+### Explore your results
+
+The loudest sound in a recording isn't necessarily the one you're interested in.
+
+You can explore the peaks Tone Trace found in two ways. Press **W** to work your way from strongest to weakest, or **U** to work your way from lowest to highest frequency. Hold **Shift** with either key to reverse direction.
+
+- Press **Shift+A** to repeat the current result without moving.
+- If Solo is active, it follows you as you explore. If Solo is locked, you can browse results without changing what you hear. Unlock Solo to hear the last peak you chose.
+- You can close the editor and pick up where you left off when you reopen it. Search results aren't saved with your project.
+
+### Try a different band count
+
+If a narrow cut rings, try fewer bands. Tone Trace keeps the strongest adjustment when several land on the same fader. A cut wins a tie with a boost. Return to the original band count to get your edits back. Moving a fader at a lower resolution replaces only the adjustments grouped on that fader.
+
+### See what Tone Trace hears
+
+- The faders share one scale across all the Bands pages. If one band needs more room, zero stays in the middle and equal boosts or cuts line up.
+- A live spectrum display shows the incoming audio during a search.
+- A separate marker shows where the measured peak falls in relation to the nearest EQ band.
+- Press **F**, enter a frequency and choose **Inspect** to examine it without moving away from the band you're working on.
+
+### Navigation and accessibility
+
+- Two short dings tell you when Tone Trace has filled the Reference or Target capture. You can move on sooner.
+- Screen readers now have a name for the **Match and Analysis** menu as soon as it opens.
+- New instances open on the **Capture and transfer** page, ready to use as a graphic EQ.
+- Click **Match and Analysis** on the first page or press **Shift+M** from any page to open the menu.
+- In **Options**, you can adjust how prominent a peak must be and let Tone Trace determine the minimum input level automatically or specify your own in dBFS.
+- Press **Enter** or **Right Arrow** to open either submenu. Press **Enter** to choose a command.
+- Press **H** to open the revised keyboard guide.
+
+### Automation and matching
+
+You can automate individual bands and Correction Resolution. The parameter list starts with Correction, then the band pages, followed by the tone settings in Options. Match commands and status messages stay in the editor.
+
+**Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
+
+To stop learning without resetting the EQ, choose **Match → Cancel Capture**. If you were learning the Target, you can use the same Reference and try again.
+
+### Other changes and fixes
+
+- Faders and Trace now show the full effect of a match and your edits together, even when the total goes past Maximum Correction.
+- The manual EQ graph respects the frequency limits of the rendered EQ. The Correction page gives the graph more room in smaller windows.
+- Tone Trace tells your host when you edit a band. Models saved on another computer can tolerate tiny rounding differences when restoring your edits.
+- Emergency Clip Guard now has a separate on/off switch. You can automate both the switch and the ceiling. The guard stays on by default, including when you open an older project.
+- Imported Models no longer report capture confidence when the measurements needed to determine it aren't available.
+
 ## [2.0]
 
 ### Save a manual graphic EQ

@@ -50,7 +50,7 @@ int main()
         return fail("parameter slider End did not select maximum");
 
     ToneTraceBandSlider band(0, 1000.0);
-    band.setBandIdentity(0, 1000.0, 18.0);
+    band.setBandIdentity(0, 1000, { -18, 18 }, 18);
     if (!band.keyPressed(juce::KeyPress(juce::KeyPress::homeKey)) || !near(band.getValue(), 18.0))
         return fail("band Home did not select maximum");
     if (!band.keyPressed(juce::KeyPress(juce::KeyPress::endKey)) || !near(band.getValue(), -18.0))
@@ -89,6 +89,22 @@ int main()
     if (!near(band.getValue(), -6.234)) return fail("accessible exact band write failed");
     bandValue->setValueAsString("invalid");
     if (!near(band.getValue(), -6.234)) return fail("invalid accessible band write changed value");
+    band.setBandIdentity(0, 1000, { -126.125, 18 }, 127);
+    band.setFromProcessor(-126.125);
+    if (bandValue->getCurrentValueAsString() != "-126.125 dB") return fail("extended spoken value");
+    band.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
+    if (!near(band.getValue(), -125.125)) return fail("extended step");
+    band.keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    if (!near(band.getValue(), 18)) return fail("opposite endpoint changed");
+    band.keyPressed(juce::KeyPress(juce::KeyPress::endKey));
+    if (!near(band.getValue(), -126.125)) return fail("extended End");
+    bandValue->setValueAsString("-90.123 dB");
+    if (!near(band.getValue(), -90.123)) return fail("extended exact value");
+    band.setBandIdentity(0, 1000, { -54.1238, 18.3459 }, 55);
+    double endpoint = 0;
+    if (!band.parseExactText("-54.124", endpoint) || endpoint != band.getMinimum()
+        || !band.parseExactText("+18.346 dB", endpoint) || endpoint != band.getMaximum()
+        || band.parseExactText("18.3461", endpoint)) return fail("rounded edit limits");
     band.removeFromDesktop();
 
     ToneTraceAccessibleComboBox combo;

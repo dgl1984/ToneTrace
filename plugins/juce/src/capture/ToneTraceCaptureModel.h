@@ -89,7 +89,20 @@ enum class Status : int
     ImportedReference = 28,
     ImportedTarget = 29,
     PreparingCapture = 30,
+    ChannelLayoutChanged = 31,
+    NonFiniteInput = 32,
 };
+
+[[nodiscard]] constexpr double highConfidenceSeconds(MatchMode mode) noexcept
+{
+    switch (mode)
+    {
+        case MatchMode::Voice: return 18.0;
+        case MatchMode::Drums: return 12.0;
+        case MatchMode::BassSynth: return 14.0;
+        default: return 16.0;
+    }
+}
 
 inline constexpr double kStandardCaptureSeconds = 30.0;
 inline constexpr double kCustomMaximumCaptureSeconds = 60.0;
@@ -126,6 +139,12 @@ struct CaptureBuffer
     std::size_t frames = 0;
     std::size_t channelCount = 0;
     bool overflowed = false;
+    bool layoutChanged = false;
+    [[nodiscard]] bool failed() const noexcept { return layoutChanged || diagnostics.nonFiniteSamples != 0; }
+    [[nodiscard]] Status failureStatus() const noexcept
+    {
+        return layoutChanged ? Status::ChannelLayoutChanged : Status::NonFiniteInput;
+    }
     CaptureDiagnostics diagnostics;
     std::uint64_t receivedFrames = 0;
     std::uint64_t validFrames = 0;

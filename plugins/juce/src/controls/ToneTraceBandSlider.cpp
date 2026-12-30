@@ -13,7 +13,7 @@ ToneTraceBandSlider::ToneTraceBandSlider(std::size_t bandIndex, double frequency
     setWantsKeyboardFocus(true);
     setSliderStyle(juce::Slider::LinearVertical);
     setTextBoxStyle(juce::Slider::NoTextBox, false, 0, 0);
-    setRange(-18.0, 18.0, 0.001);
+    setRange(-18.0, 18.0, 0.0);
     textFromValueFunction = [this](double value) { return formatValue(value); };
     valueFromTextFunction = [this](const juce::String& text)
     {
@@ -22,15 +22,29 @@ ToneTraceBandSlider::ToneTraceBandSlider(std::size_t bandIndex, double frequency
     };
     onValueChange = [this]
     {
-        if (!syncing_ && onUserValueChanged) onUserValueChanged(bandIndex_, getValue());
+        if (!syncing_ && onUserValueChanged)
+            onUserValueChanged(bandIndex_, std::clamp(std::round(getValue() * 1000.0) / 1000.0,
+                                                      getMinimum(), getMaximum()));
     };
     updateAccessibilityText();
+}
+
+// JUCE retains the individual edit limits. Only the track coordinates
+// share a symmetric scale, including for mouse input.
+double ToneTraceBandSlider::valueToProportionOfLength(double value)
+{
+    return 0.5 + value / (2.0 * scaleDb_);
+}
+
+double ToneTraceBandSlider::proportionOfLengthToValue(double proportion)
+{
+    return std::clamp((2.0 * proportion - 1.0) * scaleDb_, getMinimum(), getMaximum());
 }
 
 void ToneTraceBandSlider::paint(juce::Graphics& g)
 {
     g.setColour(tonetrace::ui::colour::border);
-    g.drawHorizontalLine(getHeight() / 2, 0.0f, static_cast<float>(getWidth()));
+    g.drawHorizontalLine(juce::roundToInt(getPositionOfValue(0.0)), 0.0f, static_cast<float>(getWidth()));
     juce::Slider::paint(g);
     if (hasKeyboardFocus(true))
     {
@@ -53,12 +67,20 @@ void ToneTraceBandSlider::focusLost(juce::Component::FocusChangeType cause)
     repaint();
 }
 
-void ToneTraceBandSlider::setBandIdentity(std::size_t bandIndex, double frequencyHz, double limitDb)
+void ToneTraceBandSlider::setBandIdentity(std::size_t bandIndex, double frequencyHz, juce::Range<double> range,
+                                          double scaleDb)
 {
+    if (scaleDb_ != scaleDb)
+    {
+        scaleDb_ = scaleDb;
+        repaint();
+    }
+    if (bandIndex_ == bandIndex && frequencyHz_ == frequencyHz
+        && getMinimum() == range.getStart() && getMaximum() == range.getEnd()) return;
     bandIndex_ = bandIndex;
     frequencyHz_ = frequencyHz;
-    limitDb_ = std::clamp(std::abs(limitDb), 1.0, 60.0);
-    setRange(-limitDb_, limitDb_, 0.001);
+    const juce::ScopedValueSetter<bool> guard(syncing_, true);
+    setRange(range.getStart(), range.getEnd(), 0.0);
     updateAccessibilityText();
 }
 
@@ -67,10 +89,12 @@ void ToneTraceBandSlider::updateAccessibilityText()
     const auto frequency = frequencyText_.isNotEmpty() ? frequencyText_ : frequencyHz_ >= 1000.0
         ? juce::String(frequencyHz_ / 1000.0, frequencyHz_ < 10000.0 ? 2 : 1) + " kHz"
         : juce::String(frequencyHz_, frequencyHz_ < 100.0 ? 1 : 0) + " Hz";
-    const auto name = "Band " + juce::String(static_cast<int>(bandIndex_ + 1)) + ", " + frequency;
+    const auto name = "Band " + juce::String(static_cast<int>(bandIndex_ + 1)) + ", " + frequency
+        + (outsideRange_ ? ", outside correction range" : "");
     setName(name);
     setTitle(name);
-    setDescription("Editable final correction at " + frequency + ".");
+    setDescription(outsideRange_ ? juce::String("Expand the correction range to edit. N clears the stored trim.")
+                                 : "Editable final correction at " + frequency + ".");
     setHelpText("Left and Right move between bands. Up and Down change by 1 dB. Page Up and Page Down change by 6 dB. Home selects the maximum and End selects the minimum. 0 or N neutralizes the band. Enter opens exact value entry. T or F2 toggles Trace Curve.");
 }
 
@@ -98,8 +122,8 @@ bool ToneTraceBandSlider::keyPressed(const juce::KeyPress& key)
     if (code == juce::KeyPress::upKey) { setFromKeyboard(getValue() + 1.0); return true; }
     if (code == juce::KeyPress::pageDownKey) { setFromKeyboard(getValue() - 6.0); return true; }
     if (code == juce::KeyPress::pageUpKey) { setFromKeyboard(getValue() + 6.0); return true; }
-    if (code == juce::KeyPress::homeKey) { setFromKeyboard(limitDb_); return true; }
-    if (code == juce::KeyPress::endKey) { setFromKeyboard(-limitDb_); return true; }
+    if (code == juce::KeyPress::homeKey) { setFromKeyboard(getMaximum()); return true; }
+    if (code == juce::KeyPress::endKey) { setFromKeyboard(getMinimum()); return true; }
     if (code == '0' || key.getTextCharacter() == '0' || code == 'N' || code == 'n')
     {
         if (onNeutralize) onNeutralize(bandIndex_);
@@ -120,8 +144,10 @@ void ToneTraceBandSlider::mouseDoubleClick(const juce::MouseEvent&)
     if (isEnabled() && onNeutralize) onNeutralize(bandIndex_);
 }
 
-void ToneTraceBandSlider::setFrequencyText(const juce::String& text)
+void ToneTraceBandSlider::setFrequencyText(const juce::String& text, bool outsideRange)
 {
+    if (frequencyText_ == text && outsideRange_ == outsideRange) return;
+    outsideRange_ = outsideRange;
     frequencyText_ = text;
     updateAccessibilityText();
 }
@@ -149,13 +175,13 @@ std::unique_ptr<juce::AccessibilityHandler> ToneTraceBandSlider::createAccessibi
 
 void ToneTraceBandSlider::setFromKeyboard(double valueDb)
 {
-    setValue(std::clamp(valueDb, -limitDb_, limitDb_), juce::sendNotificationSync);
+    setValue(std::clamp(valueDb, getMinimum(), getMaximum()), juce::sendNotificationSync);
 }
 
 void ToneTraceBandSlider::setFromProcessor(double valueDb)
 {
     syncing_ = true;
-    setValue(std::clamp(valueDb, -limitDb_, limitDb_), juce::sendNotificationSync);
+    setValue(std::clamp(valueDb, getMinimum(), getMaximum()), juce::sendNotificationSync);
     syncing_ = false;
 }
 
@@ -177,8 +203,11 @@ bool ToneTraceBandSlider::parseExactText(const juce::String& text, double& value
     errno = 0;
     const double parsed = std::strtod(utf8, &end);
     if (end == utf8 || errno == ERANGE || end == nullptr || *end != '\0'
-        || !std::isfinite(parsed) || parsed < -limitDb_ || parsed > limitDb_)
+        || !std::isfinite(parsed))
         return false;
-    value = parsed;
+    // The entry prompt displays three decimals. Accept its exact spelling
+    // even when rounding goes outward, without extending the edit limit.
+    value = std::clamp(parsed, getMinimum(), getMaximum());
+    if (parsed != value && parsed != juce::String(value, 3).getDoubleValue()) return false;
     return true;
 }

@@ -55,6 +55,7 @@ $toneTests = Read-Source 'tests\NotificationToneTests.cpp'
 $bypassTests = Read-Source 'tests\OutputBypassTests.cpp'
 $graph = Read-Source 'src\ui\ToneTraceGraphSurface.cpp'
 $graphValues = Read-Source 'src\ui\ToneTraceGraphSurface.h'
+$bandValues = Read-Source 'src\correction\ToneTraceManualBands.h'
 $design = Read-Source 'src\ui\ToneTraceDesignSystem.h'
 $stoppedTransportTone = Read-Source 'src\platform\ToneTraceStoppedTransportTone.cpp'
 $stoppedTransportToneHeader = Read-Source 'src\platform\ToneTraceStoppedTransportTone.h'
@@ -128,6 +129,9 @@ Require-Text $keyboardTests 'page button click did not synchronize the authorita
 Require-Text $keyboardTests 'relative page navigation did not continue from the clicked visible page' 'Compiled clicked-page navigation-origin regression is missing.'
 Require-Text $keyboardTests 'relative page navigation did not wrap exactly one page' 'Compiled Ctrl+Tab helper regression is missing.'
 Require-Text $cmake 'ToneTraceKeyboardControlTests' 'Keyboard control regression target must be part of the build.'
+Require-Text $cmake 'src/PeakAnalysis.cpp' 'The peak detector must be built.'
+Require-Text $stateTests 'testPeakSampleRates();' 'Multi-rate peak tests must run.'
+Require-Text $stateTests 'testMovingPeaks();' 'Moving and competing peak tests must run.'
 Require-Text $cmake 'ToneTraceProcessorStateTests' 'Processor state round-trip regression target must be part of the build.'
 Require-Text $stateTests 'restore before prepareToPlay' 'State regression must cover restore-before-prepare host lifecycle.'
 Require-Text $stateTests 'restore after prepareToPlay' 'State regression must cover restore-after-prepare host lifecycle.'
@@ -177,8 +181,10 @@ Require-Text $editor 'tonetrace::platform::announce' 'Invalid exact input must a
 
 # Workflow UI is real and screen-reader reachable.
 Require-Text $editorHeader 'ToneTraceCommandButton selectModeButton_' 'Workflow menu button missing.'
-Require-Text $editor 'TrackPopupMenuEx(' 'Windows workflow choices must use the keyboard-accessible native menu.'
-Require-Text (Read-Source 'tests\EditorTransactionTests.inc') 'MN_GETHMENU' 'Test the actual Windows menu exposed to assistive technology.'
+Reject-Text $editor 'TrackPopupMenuEx(' 'Workflow keys must stay in the editor message path.'
+Require-Text $editor 'menu.addSubMenu("Match", match)' 'Missing Match submenu.'
+Require-Text $editor 'menu.addSubMenu("Analysis", analysis)' 'Missing Analysis submenu.'
+Require-Text (Read-Source 'tests\EditorTransactionTests.inc') 'menu->getPeer() == editor.getPeer()' 'Test embedded workflow keyboard routing.'
 Require-Text $editor 'safe->processor_.setWorkflowFromUi(command)' 'Workflow menu commands must use the shared processor path.'
 Require-Text $editor 'selectModeButton_.setExplicitFocusOrder' 'Workflow menu must be in normal Tab order.'
 Require-Text $editor 'statusField_.hasKeyboardFocus(true)' 'Rapid telemetry updates must pause while status is being read.'
@@ -197,8 +203,10 @@ Require-Text $design 'minimumWidth = 720' 'Minimum editor width must remain expl
 Require-Text $design 'defaultWidth = 960' 'Default editor width must remain explicit.'
 Require-Text $graph 'setAccessible(false);' 'Graph must remain outside the accessibility tree; bands expose the editable curve.'
 Require-Text $graph 'setWantsKeyboardFocus(false);' 'Graph must not become a Tab stop.'
-Require-Text $graphValues 'evaluateCorrectionAt' 'Graph must render the same released correction evaluator used by the FIR path.'
-Require-Text $graphValues 'manualGainDbAt' 'Graph must render manual-only correction when no learned profile exists.'
+Require-Text $graphValues 'bandCorrection(' 'Graph must use the shared band evaluator.'
+Require-Text $bandValues 'evaluateCorrectionAt' 'Graph must render the same released correction evaluator used by the FIR path.'
+Reject-Text $graphValues 'manualGainDbAt' 'Manual graph must use the canonical evaluator.'
+Require-Text $bandValues 'manualBase(' 'Graph must render manual-only correction when no learned profile exists.'
 Require-Text $editor 'graphSurface_.updateFromState' 'Editor must update the graph from processor-owned product state.'
 
 # Band pages are real JUCE controls with released keyboard/exact-entry behavior.
@@ -207,15 +215,15 @@ Require-Text $bandSlider 'setAccessible(true);' 'Band sliders must be explicitly
 Require-Text $bandSlider 'juce::KeyPress::pageUpKey' 'Band Page Up +6 dB shortcut missing.'
 Require-Text $bandSlider 'juce::KeyPress::pageDownKey' 'Band Page Down -6 dB shortcut missing.'
 Require-Text $bandSlider 'juce::KeyPress::homeKey' 'Band Home-to-maximum shortcut missing.'
-Require-Text $bandSlider 'setFromKeyboard(limitDb_)' 'Band Home must preserve released CLAP maximum/top behavior.'
+Require-Text $bandSlider 'setFromKeyboard(getMaximum())' 'Band Home must preserve released CLAP maximum/top behavior.'
 Require-Text $bandSlider 'juce::KeyPress::endKey' 'Band End-to-minimum shortcut missing.'
-Require-Text $bandSlider 'setFromKeyboard(-limitDb_)' 'Band End must preserve released CLAP minimum/bottom behavior.'
+Require-Text $bandSlider 'setFromKeyboard(getMinimum())' 'Band End must preserve released CLAP minimum/bottom behavior.'
 Require-Text $bandSlider 'onNeutralize' 'Band 0/N neutralization path missing.'
 Require-Text $bandSlider 'std::strtod' 'Band exact entry must reject nonnumeric input rather than coercing it to zero.'
 Require-Text $editor 'toneTraceBandPageSizes' 'Band pages must use the shared released paging layout.'
 Require-Text $editor 'const bool pagesChanged = rebuildViewPages(true);' 'Resolution changes must detect a band-page rebuild.'
-Require-Text $editor 'if (pagesChanged) resized();' 'Resolution changes must relayout newly rebuilt band pages immediately.'
-Require-Text $editor '(void) rebuildViewPages(true);' 'Window resizing must recompute width-dependent band pagination.'
+Require-Text $editor 'if (pagesChanged || exactEntryError_.isVisible() != errorSpaceReserved_) resized();' 'Resolution changes must relayout newly rebuilt band pages immediately.'
+Reject-Text $editor 'widthCapacity' 'Width must not change band groups.'
 Require-Text $bandSliderHeader 'std::function<void(std::size_t)> onFocus' 'Band focus must expose one navigation-tone callback.'
 Require-Text $bandSlider 'void ToneTraceBandSlider::focusGained' 'Band navigation tone must originate from actual JUCE keyboard focus.'
 Require-Text $editor 'processor_.requestNavigationTone(processor_.bandFrequencyHz(band))' 'Band focus must request the exact current band-center frequency.'
@@ -296,7 +304,7 @@ Require-Text $processor 'importedTarget_.reset();' 'Learn Target must clear an o
 Require-Text $processorHeader 'ToneTraceBandDisplayState' 'Band UI refresh must have one coherent processor-side display snapshot.'
 Require-Text $processor 'ToneTraceProcessor::bandDisplayState() const' 'Band display snapshot implementation missing.'
 Require-Text $editor 'const auto bands = processor_.bandDisplayState();' 'Band page refresh must consume one coherent display snapshot instead of repeatedly copying the profile.'
-Require-Text $editor 'if (pageSelector_.selectedPage() >= 2) updateBandControls();' 'Hidden band pages must not be recomputed for capture telemetry updates.'
+Require-Text $editor 'if (!pagesChanged && pageSelector_.selectedPage() >= 2) updateBandControls();' 'Hidden band pages must not be recomputed for capture telemetry updates.'
 Require-Text $stateTests 'testBandDisplaySnapshotConsistency();' 'Band display snapshot parity regression missing.'
 Require-Text $controller 'const SpectrumCapture* importedTarget' 'Shared correction analysis must accept an imported Target without a second synchronous matcher.'
 Require-Text $processor 'Build the complete candidate first' 'Model import must remain transactional.'
@@ -354,12 +362,12 @@ $timerStart = $processor.IndexOf('void ToneTraceProcessor::timerCallback')
 $timerEnd = $processor.IndexOf('void ToneTraceProcessor::consumeMatchModeChange', $timerStart)
 if ($timerStart -lt 0 -or $timerEnd -le $timerStart) { throw 'Could not isolate timerCallback.' }
 $timerText = $processor.Substring($timerStart, $timerEnd - $timerStart)
-$workflowObserve = $timerText.IndexOf('consumeWorkflowParameterChange();')
+Reject-Text $processor 'makeTelemetry' 'Status must stay out of the host parameter tree.'
 $deferredReplay = $timerText.IndexOf('consumeDeferredWorkflowCommand();')
 $matchObserve = $timerText.IndexOf('consumeMatchModeChange();')
 $sharpnessObserve = $timerText.IndexOf('consumeCorrectionSettingChanges();')
-if ($workflowObserve -lt 0 -or $deferredReplay -le $workflowObserve -or $matchObserve -le $deferredReplay -or $sharpnessObserve -le $matchObserve) {
-    throw 'Timer order must remain workflow observation -> deferred replay -> Match Mode -> Sharpness.'
+if ($deferredReplay -lt 0 -or $matchObserve -le $deferredReplay -or $sharpnessObserve -le $matchObserve) {
+    throw 'Timer order must remain deferred replay -> Match Mode -> Sharpness.'
 }
 
 # Released engine ownership seam and Correction Gain single ownership.
@@ -439,7 +447,10 @@ foreach ($toneRealtime in @($tone, $bypass)) {
     }
 }
 Require-Text $processorHeader 'void setNonRealtime(bool isNonRealtime) noexcept override;' 'JUCE offline-render state must have an explicit wrapper hook.'
-Require-Text $processor 'offlineRendering_.store(offline' 'Offline render mode must publish through an atomic audio-thread gate.'
+Require-Text $stateTests 'offline audio contaminated Reference' 'Offline reference capture regression missing.'
+Require-Text $stateTests 'offline audio contaminated Target' 'Offline target capture regression missing.'
+Require-Text $stateTests 'stale fader wrote a different frequency' 'Resolution handoff regression missing.'
+Require-Text $processor 'offlineRendering_.exchange(offline' 'Offline render mode must publish through an atomic audio-thread gate.'
 Require-Text $processor 'return !offlineRendering_.load(std::memory_order_acquire)' 'Generated tones must be suppressed for offline/non-realtime rendering.'
 Require-Text $processor 'return navigationTonesAllowed()' 'Status-tone policy must build on the shared generated-tone gate.'
 Require-Text $processor 'phase_.load(std::memory_order_acquire) != tonetrace::capture::WorkflowPhase::Frozen' 'Capture/confidence tones must be muted while Frozen.'
@@ -497,7 +508,7 @@ Require-Text $snapshotMain 'PEER_FAILURE' 'Snapshot diagnostics must distinguish
 Require-Text $snapshotMain 'LAYOUT_FAILURE' 'Snapshot diagnostics must distinguish layout failure.'
 Require-Text $snapshotMain 'peer=none-offscreen-supported' 'Snapshot diagnostics must record that a peer is optional for the supported offscreen path.'
 Require-Text $snapshotMain 'SNAPSHOT_DIAGNOSTICS.txt' 'Snapshot tool must emit detailed render diagnostics.'
-Require-Text $snapshotMain 'Tone Trace 2.0 visual snapshots' 'Snapshot manifests must identify the Tone Trace 2.0 validation output.'
+Require-Text $snapshotMain 'Tone Trace 2.1 visual snapshots' 'Snapshot manifests must identify the Tone Trace 2.1 validation output.'
 Require-Text $snapshotMain 'minimumWidth' 'Snapshot tool must cover minimum editor size.'
 Require-Text $snapshotMain 'defaultWidth' 'Snapshot tool must cover default editor size.'
 Require-Text $snapshotMain 'maximumWidth' 'Snapshot tool must cover maximum editor size.'
@@ -508,12 +519,9 @@ Require-Text $snapshotMain 'overlapping focusable controls' 'Snapshot layout aud
 Require-Text $snapshotMain 'UI_FOCUS_LAYOUT_MANIFEST.txt' 'Snapshot tool must emit a machine-readable focus/layout manifest.'
 Require-Text $editor 'Capture a Reference. Learn a Target. Refine the correction.' 'Editor workflow guidance is missing.'
 
-# Released dynamic-band paging contract. The JUCE editor consumes this helper
-# directly; do not regress to a one-page layout.
-Require-Text $bandPages 'constexpr int preferredMaximum = 10;' 'Band pages must never exceed the released ten-band preference.'
-Require-Text $bandPages 'const int pageCount = (bandCount + capacity - 1) / capacity;' 'Band page count must derive from capped page capacity.'
-Require-Text $bandPageTests 'expect(30, 30, {10, 10, 10});' '30-band 10/10/10 paging regression is missing.'
-Require-Text $bandPageTests 'expect(31, 30, {8, 8, 8, 7});' 'Balanced odd-resolution paging regression is missing.'
+Require-Text $bandPages 'bandCount % bandsPerPage' 'Only the last page may be incomplete.'
+Require-Text $bandPageTests 'expect(30, {10, 10, 10});' '30-band paging regression is missing.'
+Require-Text $bandPageTests 'expect(31, {10, 10, 10, 1});' 'Fixed odd-resolution paging regression is missing.'
 
 # Product speech must not call JUCE's Windows SAPI announcement implementation.
 Reject-Text $editor 'AccessibilityHandler::postAnnouncement' 'Editor must use the platform announcement bridge.'
@@ -523,5 +531,5 @@ Require-Text $announcements 'UiaRaiseNotificationEvent' 'Windows announcements m
 Require-Text $announcements '#elif JUCE_MAC || JUCE_IOS' 'Apple announcements must remain platform guarded.'
 Require-Text $processor '~RestoreRelease()' 'Restore busy ownership must be exception safe.'
 
-Write-Host 'PASS: Tone Trace 2.0 source contract satisfied - JUCE radio-group page selector, one page-selection state, band/page navigation tones, Frozen navigation policy, processor state round-trip, released DSP, bypass, transfers, visual snapshots, and realtime guards present.'
+Write-Host 'PASS: Tone Trace 2.1 source contract satisfied - JUCE radio-group page selector, one page-selection state, band/page navigation tones, Frozen navigation policy, processor state round-trip, released DSP, bypass, transfers, visual snapshots, and realtime guards present.'
 

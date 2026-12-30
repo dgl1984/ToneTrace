@@ -96,6 +96,7 @@ set(REQUIRED_DOCS
   docs/GUI_DESIGN.md
   docs/RELEASING.md
   docs/CONTRIBUTING.md
+  docs/TESTING.md
   docs/SECURITY.md
   docs/plugins/README.md
   docs/BUILD_MANIFEST.txt
@@ -109,14 +110,25 @@ endforeach()
 set(MANIFEST "${STAGE_DIR}/docs/BUILD_MANIFEST.txt")
 file(STRINGS "${MANIFEST}" MANIFEST_LINES)
 set(IN_PACKAGED_SECTION FALSE)
+if(NOT DEFINED SOURCE_ROOT)
+  get_filename_component(SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/source_inventory.cmake")
+set(IN_SOURCE_SECTION FALSE)
+set(RECORDED_SOURCES)
 set(MANIFEST_FILES)
 foreach(LINE IN LISTS MANIFEST_LINES)
+  if(IN_SOURCE_SECTION)
+    list(APPEND RECORDED_SOURCES "${LINE}")
+    continue()
+  endif()
   if(LINE STREQUAL "Packaged files")
     set(IN_PACKAGED_SECTION TRUE)
     continue()
   endif()
   if(LINE STREQUAL "Authoritative source files")
     set(IN_PACKAGED_SECTION FALSE)
+    set(IN_SOURCE_SECTION TRUE)
     continue()
   endif()
   if(NOT IN_PACKAGED_SECTION)
@@ -144,6 +156,10 @@ foreach(LINE IN LISTS MANIFEST_LINES)
   endif()
   list(APPEND MANIFEST_FILES "${FILE_RELATIVE}")
 endforeach()
+
+if(NOT RECORDED_SOURCES STREQUAL SOURCE_ENTRIES)
+  message(FATAL_ERROR "Source file names or hashes disagree with BUILD_MANIFEST.txt")
+endif()
 
 if(NOT MANIFEST_FILES)
   message(FATAL_ERROR "BUILD_MANIFEST.txt does not list any packaged files")

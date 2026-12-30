@@ -1,12 +1,17 @@
-# Tone Trace EQ 2.0
+# Tone Trace EQ 2.1
+
+Using the public 2.0.0 download? [Read the 2.0.0 manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md). The Match and Analysis menu and peak search described here are new since that release.
 
 Tone Trace is a matching EQ and a fully functional graphic equalizer with up to 120 bands. You can use it to match the tonal characteristics of two recordings, make equalization adjustments manually, or combine both approaches.
 
 You can also listen to individual bands or groups of bands, locate specific frequencies, and save your adjustments for use in other projects.
 
-You can operate Tone Trace with a keyboard and screen reader or with a mouse. This manual covers the VST3 and CLAP versions for Windows.
+You can operate Tone Trace with a keyboard and screen reader or with a mouse. The keyboard walkthroughs in this manual were written for Windows VST3 and CLAP.
 
-To match two recordings, see [Your first match](#your-first-match). To use Tone Trace as a graphic equalizer, go to [Editing individual bands](#editing-individual-bands). Press **H** in the plug-in window for [keyboard help](#keyboard-help).
+- [Adjust the graphic EQ](#editing-individual-bands)
+- [Find a whistle or a short burst of feedback](#find-a-sustained-peak)
+- [Match two recordings](#your-first-match)
+- [Keyboard help](#keyboard-help) is also available with **H** in the editor.
 
 ## Terms used in this manual
 
@@ -25,21 +30,22 @@ A Model saves the EQ. To save the Reference or Target for another match, export 
 4. [Choosing material and a mode](#choosing-material-and-a-mode)
 5. [Adjusting the Correction](#adjusting-the-correction)
 6. [Editing individual bands](#editing-individual-bands)
-7. [Reading the curves](#reading-the-curves)
-8. [Understanding capture status](#understanding-capture-status)
-9. [Saving and reusing curves](#saving-and-reusing-curves)
-10. [Saving your project](#saving-your-project)
-11. [Automation and processing cost](#automation-and-processing-cost)
-12. [Troubleshooting](#troubleshooting)
-13. [Parameter reference](#parameter-reference)
-14. [Credits](#credits)
-15. [Contact and support](#contact-and-support)
+7. [Find a sustained peak](#find-a-sustained-peak)
+8. [Reading the curves](#reading-the-curves)
+9. [Understanding capture status](#understanding-capture-status)
+10. [Saving and reusing curves](#saving-and-reusing-curves)
+11. [Saving your project](#saving-your-project)
+12. [Automation and processing cost](#automation-and-processing-cost)
+13. [Troubleshooting](#troubleshooting)
+14. [Parameter reference](#parameter-reference)
+15. [Credits](#credits)
+16. [Contact and support](#contact-and-support)
 
 ## Getting started
 
 ### Install the format your host uses
 
-The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.0 has not been tested by hand on a Mac or with VoiceOver.**
+The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.1 has not been tested by hand on a Mac or with VoiceOver.**
 
 The Windows package supports Windows 10/11 x64. Extract it, then copy either or both formats:
 
@@ -50,13 +56,33 @@ Rescan plug-ins in your host if necessary. Both formats provide the same editor 
 
 ### Updating an existing project
 
+When updating, replace the copy in the folder your host already scans. Installing another copy elsewhere can leave your host loading the old one.
+
 Save a backup of your project before upgrading. Keep using the format you inserted in that project. A VST3 installation cannot replace a CLAP instance.
 
-Tone Trace EQ 2.0 opens version 1 Models. If you share Models with someone using an older release, see [Which file should I send?](#which-file-should-i-send). A Model file and the settings your host saves with a project are separate things.
+Tone Trace EQ 2.1 opens version 1 and 2 Models. If you share Models with someone using an older release, see [Which file should I send?](#which-file-should-i-send). A Model file and the settings your host saves with a project are separate things.
 
 If your project uses automation, review [Automation and processing cost](#automation-and-processing-cost) before rendering.
 
 ## Finding your way around
+
+### Editor pages
+
+The editor has three kinds of pages.
+
+- **Capture and transfer:** the Match and Analysis workflow menu, Match Mode, Status, Curve Description, Import, and Export.
+- **Correction controls:** the settings used to shape and level the Correction.
+- **Bands:** individual frequency adjustments, with a Correction Resolution control on each page.
+
+The graph, Bypass, Options and Workflow Status are available on every page. You can operate the plug-in without using the graph. Your host’s parameter list includes Correction controls, band gains and the two tone settings. Open the editor for matching, analysis, reports and file commands.
+
+### Keyboard navigation
+
+A new instance opens on **Capture and transfer** with the graphic EQ ready. Choose a **Bands** page to adjust the EQ. Click **Match and Analysis** on the first page or press **Shift+M** from any page to open the menu.
+
+Use **Tab** and **Shift+Tab** to move between controls. **Ctrl+Tab** and **Ctrl+Shift+Tab** change pages. When the page selector has focus, **Left/Right** changes pages, **Home/End** selects the first or last page, and **Down** opens the page menu.
+
+If all page buttons do not fit, **All pages...** opens the complete list. The page selector occupies one Tab stop, so you do not have to tab through every page to reach its controls.
 
 ### Keyboard help
 
@@ -65,16 +91,20 @@ Press **H** or select **Keys (H)** to read the shortcut list. Use Escape to clos
 | Key | Action |
 | --- | --- |
 | S | Toggle solo. With a band focused, listen to that band. On the page selector, listen to the whole band page with Trace off or the selected band with Trace on. |
-| L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock, then focus a band or choose a page to follow it again. |
+| L | Lock or unlock the frequency range while solo is on. Changing focus while locked leaves the sound and soloed IR range unchanged. Unlock to hear the band, page or peak you moved to. |
 | B | Toggle bypass. Switch it off again to resume monitoring. |
 | R | Focus Correction Resolution. From Capture, this opens the Correction page. |
-| F | Find the nearest band by frequency. Enter a value such as `1000`, `1k` or `1.5 kHz` and press Enter. Escape cancels. |
+| F | Find the nearest band by frequency. Enter a value such as `1000`, `1k` or `1.5 kHz` and press Enter to move. Choose Inspect to read the graph without moving. Escape cancels. |
+| A | Find a sustained peak in the incoming audio. Press A again to finish early. Escape discards the unfinished search. |
+| Shift+A | Repeat the current result without running another search. |
+| W / Shift+W | Browse search results by strength. W goes to the next weaker peak. Shift+W goes to the next stronger one. |
+| U / Shift+U | Browse the same results by frequency. U goes to the next higher frequency. Shift+U goes to the next lower one. |
 | P | Jump to the band with the greatest positive boost. |
 | C | Jump to the band with the greatest negative cut. |
 | I | Export an impulse response. If solo is on, choose **Soloed IR**, **Full IR** or **Cancel**. |
 | E | Export a Model, including manual EQ. |
 | M | Import a Model. |
-| Shift+M | Open Select mode from any editor page. |
+| Shift+M | Open Match and Analysis from any editor page. |
 | O | Open Options. |
 | H | Open keyboard help. |
 | T | Toggle Trace Curve. |
@@ -95,7 +125,7 @@ On Windows the release package includes the official NV Access 64-bit controller
 
 To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in the track FX chain. In the FX menu, check **Send all keyboard input to plug-in**. For a floating effect, open the context menu on its title bar to find the same option.
 
-- **Windows with OSARA:** From the track, press F to open the FX chain. Select Tone Trace EQ with the arrow keys. Press Alt to reach the menu, check the option above if needed, then press F6 to move into the editor. Tab until your screen reader announces a band and its value.
+- **Windows with OSARA:** From the track, press F to open the FX chain. Select Tone Trace EQ with the arrow keys. Press Alt to reach the menu, check the option above if needed, then press F6 to move into the editor. On a new instance, press **Ctrl+Tab** twice to reach the first Bands page. Tab past Correction Resolution to the first fader. You can also press **F**, type **1k** and press **Enter** to go straight to a band.
 - **macOS:** Use the FX menu or the floating window's title-bar context menu. Move focus into a band control. The exact VoiceOver keystrokes have not been verified.
 
 **Check focus in a test project.** Adjust a band slightly, then press the number-row **0** or **N** to set the band to 0 dB. This changes the Correction. If REAPER jumps to a marker instead, check keyboard focus and the menu setting. A selected effect in the FX list is different from a focused band in its editor.
@@ -104,31 +134,17 @@ To use Tone Trace shortcuts while the editor has focus, select Tone Trace EQ in 
 
 [REAPER User Guide, FX Window and Keyboard Shortcuts and floating FX options](https://dlx.reaper.fm/userguide/html/) · [Windows keyboard walkthrough from the REAPER accessibility community](https://groups.io/g/rwp/topic/keyboard_shortcuts_in/91965877)
 
-The editor has three kinds of pages:
-
-- **Capture and transfer:** the Select mode workflow menu, Match Mode, Status, Curve Description, Import, and Export.
-- **Correction controls:** the settings used to shape and level the Correction.
-- **Bands:** individual frequency adjustments, with a Correction Resolution control on each page.
-
-The graph, Bypass, Options and Workflow Status are available on every page. You can operate the plug-in without using the graph. Global controls are also available in your host's generic parameter interface, including REAPER with OSARA; the editor provides the individual bands, text reports, and import/export commands.
-
-### Keyboard navigation
-
-Use **Tab** and **Shift+Tab** to move between controls. **Ctrl+Tab** and **Ctrl+Shift+Tab** change pages. When the page selector has focus, **Left/Right** changes pages, **Home/End** selects the first or last page, and **Down** opens the page menu.
-
-If all page buttons do not fit, **All pages...** opens the complete list. The page selector occupies one Tab stop, so you do not have to tab through every page to reach its controls.
-
 ### Entering values
 
 On a global numeric slider, arrows make a small adjustment and **Page Up/Down** makes a larger one. **Home** selects the minimum and **End** the maximum. The vertical band faders use different navigation keys; see [Editing individual bands](#editing-individual-bands).
 
-Press **Enter** on a numeric slider or band to enter an exact value. Press **Enter** to apply it, **Tab** or **Shift+Tab** to apply and move forward or back, or **Escape** to cancel. Invalid entries keep the previous value and return focus to the control. Finish the entry before using Ctrl+Tab. If a resize or resolution change rearranges the band pages during entry, the draft is cancelled and focus follows the nearest band.
+Press **Enter** on a numeric slider or band to enter an exact value. Press **Enter** to apply it, **Tab** or **Shift+Tab** to apply and move forward or back, or **Escape** to cancel. Invalid entries keep the previous value and return focus to the control. Finish the entry before using Ctrl+Tab. Resizing the window keeps what you've typed, even if the band moves to a different page. Changing the number of bands cancels the entry and moves focus to the nearest band.
 
 ### Status and feedback
 
 The labeled **Status** field gives the workflow state and capture measurements. Read it when you need to know whether a capture is ready or why a command was refused. Routine updates do not automatically speak every change. Spoken announcements go through the screen reader's accessibility system.
 
-Tone notifications are enabled by default. **Options...** contains **Tone Notifications**, **Confidence Tone Volume** and a separately confirmed Reset. OK applies only settings you edited. Cancel discards your edits and preserves host changes. You can turn the generated tones off or lower their level.
+Tone notifications are enabled by default. **Options...** contains **Tone Notifications**, **Confidence Tone Volume**, [peak search settings](#adjust-peak-search-settings) and a separately confirmed Reset. OK applies only settings you edited. Cancel discards your edits and preserves host changes. You can turn the generated tones off or lower their level.
 
 ## Your first match
 
@@ -144,7 +160,7 @@ On **Capture and transfer**, choose **Match Mode** before you start playback. A 
 
 ### 2. Learn the Reference
 
-Press **Shift+M** to open **Select mode**. On Capture and transfer, it is also the first Tab stop after the page selector. A new instance displays **Graphic EQ** and can be used immediately without a capture. Use the arrow keys to choose a workflow command and Return to activate it, or Escape to dismiss. Unavailable commands are disabled. Match Mode controls how the material is analyzed.
+Press **Shift+M** to open **Match and Analysis**. On Capture and transfer, it is also the first Tab stop after the page selector. A new instance displays **Graphic EQ** and can be used immediately without a capture. Use the arrow keys to highlight **Match**. Press **Enter** or **Right Arrow** to open it. Use Up or Down to choose a command and Enter to activate it. Left Arrow returns to the main menu. Escape closes the menu. Unavailable commands are disabled. Match Mode controls how the material is analyzed.
 
 Choose **Learn Reference**, then play the Reference recording. Read Status as audio is collected. Once it says **Reference capture ready**, you can continue.
 
@@ -154,9 +170,9 @@ You can stop playback now to prepare the Target. Stopping the transport does not
 
 ### 3. Learn the Target
 
-Choose **Learn Target**, then play the Target recording. This button first saves the Reference and then starts Target capture. In the host's generic parameter view, the same command is named **Save Reference and Learn Target**.
+Choose **Learn Target**, then play the Target recording. This command first saves the Reference and then starts Target capture.
 
-Listen for the three rising tone sweeps as Tone Trace reaches low, medium, and then high confidence. Wait for that high-confidence sweep before choosing **Correct Target**. If tones are turned off, watch **Capture Confidence** for **High** instead.
+Watch **Workflow status** or read it with your screen reader. You can choose **Correct Target** as soon as it's available. For your first match, try to wait for **High** confidence. With notifications on, you'll hear rising sweeps for Low, Medium and High.
 
 ### 4. Correct the Target
 
@@ -166,7 +182,9 @@ Play the Target and listen. Press **B** to toggle **Bypass** and compare the ori
 
 ### 5. Freeze the Correction
 
-Choose **Freeze Correction** when you are satisfied. Select mode now displays **Graphic EQ (learned curve)**. The Correction stays active and you can still edit it. Preview and Frozen playback use no lookahead and report zero samples of plug-in latency.
+Choose **Freeze Correction** when you are satisfied. Match and Analysis now displays **Graphic EQ (learned curve)**. The Correction stays active and you can still edit it. Preview and Frozen playback use no lookahead and report zero samples of plug-in latency.
+
+Before you render, make sure only the replacement line goes through Tone Trace. If you put both takes on one track, move the original to a track without the correction or mute it if you only needed it for comparison. Turn Solo off and listen across the edit.
 
 Save your project to retain the Correction and your edits. You can also [export a Reference, Target, Model or impulse response](#saving-and-reusing-curves).
 
@@ -178,7 +196,9 @@ While a replacement is being prepared, the previous valid Correction remains ava
 
 ### Starting over with Reset
 
-Choose **Options... → Reset Tone Trace...** and confirm the dialog. In the host's generic parameter view, use **Workflow Step → Arm Reset**, then **Confirm Reset**. **Cancel Reset** keeps your current captures, settings and EQ.
+Choose **Options... → Reset Tone Trace...**. Choose **Cancel** at the warning to keep everything as it is.
+
+If you only want to stop learning, press **Shift+M**, open **Match** and choose **Cancel Capture**. Cancelling a Reference discards the new recording. Cancelling a Target keeps the Reference so you can choose **Learn Target** again. Your EQ stays in place. Closing the editor leaves capture running.
 
 ## Choosing material and a mode
 
@@ -243,7 +263,7 @@ Negative strength is useful for checking the inverse relationship or for special
 
 Range: **0.5 to 1.5**. Default: **1.0**.
 
-Changes how strongly local detail stands out in the rendered Correction.
+Changes how strongly local detail stands out in a learned match. This control has no effect on cuts and boosts you make by hand.
 
 - Below 1.0 = smoother.
 - 1.0 = learned shape.
@@ -261,7 +281,7 @@ The editable band frequencies **do not move** when either range limit changes. I
 
 - Bands whose center frequencies fall below **Correction Range Low** contribute **0 dB** to the active Correction.
 - Bands whose center frequencies fall above **Correction Range High** behave the same way and contribute **0 dB**.
-- The learned match and any manual trims in those masked bands remain stored. Moving the boundary back restores them when the updated Correction is ready.
+- The learned match and any manual trims in those masked bands remain stored. Moving the boundary back restores them when the updated Correction is ready. If you press **0** or **N** on an out-of-range band, you clear its stored trim. Widening the range then restores only the learned value for that band.
 
 This is useful when the captured material contains little or no meaningful content at one end of the spectrum. For example, if a recording has no useful content below about 60 Hz, raising Correction Range Low can prevent Tone Trace from spending large amounts of gain trying to match that absent sub-bass. The same principle applies at the high-frequency end.
 
@@ -269,7 +289,7 @@ This is useful when the captured material contains little or no meaningful conte
 
 Range: **1 to 60 dB**. Default: **18 dB**.
 
-Limits the size of the learned Correction. It is a tonal safety limit, not a peak limiter.
+This limits the learned curve before Q / Sharpness and Strength take effect. Your own adjustments are added afterward. The total can go past this setting. See [Why does a fader sometimes go past Maximum Correction?](#why-does-a-fader-sometimes-go-past-maximum-correction).
 
 Eighteen dB is a sensible starting ceiling for ordinary matching. Larger values are intended for deliberate restoration or unusually severe tonal differences.
 
@@ -277,11 +297,9 @@ Eighteen dB is a sensible starting ceiling for ordinary matching. Larger values 
 
 Default: **Off**.
 
-With this switch **Off**, **Maximum Correction** sets the largest learned boost or cut Tone Trace may apply. Turn **Full Correction Range** **On** when you deliberately want Tone Trace to go beyond that ceiling and use its full **60 dB** Correction range. This is mainly useful for difficult restoration work or other cases where an unusually large Correction is intentional.
+Turn this on to use a 60 dB limit for the learned curve. Turn it off to use your **Maximum Correction** setting again. If you already have Maximum Correction set to 60 dB, you won't hear a difference. The switch leaves the original analysis and your band edits alone.
 
-This switch does **not** perform a different or more accurate analysis. If Maximum Correction is already set to 60 dB, turning it on will not make the match more complete. It simply permits larger EQ moves.
-
-Full Correction Range is also **not** output protection. Extreme boosts can require substantial headroom, so use it deliberately and manage the level afterward with Correction Gain or your preferred downstream limiter.
+**Full Correction Range** doesn't protect the output from clipping. Large boosts can use up your headroom quickly. Check the output level and turn down **Correction Gain** as needed.
 
 ### Correction Gain
 
@@ -307,23 +325,11 @@ Bypass crossfades Tone Trace to the **dry input**. It does not mute the track. W
 
 ## Editing individual bands
 
-Use the Bands pages when one part of the Correction needs an adjustment. Each fader is named by frequency and displays its final tonal Correction in dB. **Correction Gain** remains separate, so a band's value excludes that global trim.
+You can start with a flat EQ or adjust a match you've already made. On a new instance, press **Ctrl+Tab** twice to reach the first Bands page, then Tab past Correction Resolution to the first fader. If you know the frequency, press **F**, type it and press **Enter**.
 
-The bands also work before you capture anything. A new instance starts with 30 bands on a 20 Hz–20 kHz grid, allowing you to build an EQ curve by hand.
+The default is 30 bands from 20 Hz to 20 kHz. Each fader shows the total adjustment at its frequency, including any learned match. **Correction Gain** is separate.
 
-### Correction Resolution
-
-Press **R** to focus the Correction Resolution slider without changing its value. From Capture, Tone Trace opens Correction. On a band page, you stay on that page. Use the arrow keys to adjust the band count or press **Enter** to type a value. The shortcut is inactive during frequency search and exact entry.
-
-Range: **1 to 120 bands**. Default: **30**.
-
-Controls the number of editable trace bands. Tone Trace keeps a finer version of the captured relationship underneath; this control determines the manual editing grid you work with.
-
-You can change **Correction Resolution** after a match. Tone Trace uses the existing Correction to calculate the new band values. Increasing the resolution from 30 to 60 bands gives you more points to edit. You do not need to repeat the captures or choose **Correct Target** again.
-
-Reducing the number of bands spaces the controls farther apart. The learned Correction stays the same. If you hear ringing, adjust **Correction Q / Sharpness**, try a different Match Mode or choose more representative passages for the Reference and Target.
-
-### Trace-band keyboard controls
+### Adjust a band
 
 | Key | Action |
 | --- | --- |
@@ -339,15 +345,19 @@ Each band has a vertical fader, with its frequency above it and its value in dB 
 
 Values retain up to three decimal places in the display, exact entry, and screen-reader output. Keyboard adjustments preserve that precision: raising `-6.234 dB` by 1 dB gives `-5.234 dB`.
 
-Band pages adapt to the window width, with up to ten bands per page. Increasing the resolution adds pages; narrowing the window can also increase the page count. Page labels always identify the bands they contain. Use the page selector or its full menu to reach any band.
+Each page holds ten bands until you run out of bands. With 31 bands, for example, Band 31 has a page to itself. Resizing the editor leaves the page boundaries alone.
 
 Closely spaced bands show enough frequency detail to tell them apart, both visually and through screen readers.
 
-### Trace Curve mode
+### Why does a fader sometimes go past Maximum Correction?
 
-**Trace Curve** follows the selected band. The graph marker, highlighted fader and Curve Readout follow band navigation and edits. With Trace on, click the graph to focus the nearest band, then drag the fader or use the keyboard to edit it. Clicking the graph alone leaves the gain unchanged. The dot shows the curve including Correction Gain. The fader shows the individual band before output gain. Lock solo keeps the listening range fixed while you inspect other bands. When enabled, moving between bands plays a tone at the selected band's center frequency. This makes it possible to browse the curve by ear.
+**Maximum Correction** limits the learned curve before Strength, Q / Sharpness and your own adjustments. A fader shows the total at its frequency. For example, if a match boosts a band by 18 dB and you pull the fader down to -18 dB, you've made a 36 dB cut. Reverse the match with **Strength** and the learned boost becomes an 18 dB cut. Your 36 dB cut is still there, so the fader now reads -54 dB.
 
-Trace tones remain available while Frozen because they are navigation aids, not capture-status notifications.
+All the faders use the same scale, even on different pages. In this example the scale widens to show 54 dB on either side of zero. It stays put while you adjust the bands. To fit the scale to your new settings, leave the Bands pages and come back.
+
+The scale tells you where the faders are. How far you can move one depends on the band. In this example, you can move the fader from -54 to +18 dB. If you move it up to -48 dB, that's as far down as it will go until you change the correction again. **Home** goes to the highest value you can enter and **End** to the lowest. Press **0** or **N** to bring the total to 0 dB.
+
+While **Workflow status** says a change is pending, the controls show what you've requested. Wait for the update to finish before judging the sound. With crossed range limits, the last valid graph and audio stay in place until you correct the limits.
 
 ### Find the nearest band
 
@@ -355,7 +365,49 @@ Press **F** anywhere in the main editor outside a text entry field, or choose **
 
 Tone Trace opens the page containing the nearest band and focuses its gain control. The readout gives the band number, actual centre frequency and gain. The spacing follows the logarithmic frequency scale of the graph. If you enter a frequency beyond the available bands, you land on the first or last band. The jump leaves all gains unchanged.
 
-Solo follows the jump unless you have locked it. Press **Escape** to cancel a search before jumping.
+Solo follows the jump unless you have locked it. Choose **Inspect** to read the graph at the frequency you typed without moving. **Escape** closes Find.
+
+### Correction Resolution
+
+Press **R** to focus the Correction Resolution slider without changing its value. From Capture, Tone Trace opens Correction. On a band page, you stay on that page. Use the arrow keys to adjust the band count or press **Enter** to type a value. The shortcut is inactive during frequency search and exact entry.
+
+Range: **1 to 120 bands**. Default: **30**.
+
+You can change **Correction Resolution** after a match. Tone Trace uses the existing Correction to calculate the new band values. Increasing the resolution from 30 to 60 bands gives you more points to edit. You do not need to repeat the captures or choose **Correct Target** again.
+
+**Using automation?** An envelope follows the band number. Changing the resolution changes the frequency and width of that band. [Read this before changing the band count](#automation-and-processing-cost).
+
+#### What happens to my edits when I change the band count?
+
+Suppose you find a whistle and cut it by 12 dB at 120 bands. You like the amount of cut, but you hear a little ringing. Try 80 bands. The cut moves to the nearest band and stays at 12 dB, assuming nothing stronger lands there. The band covers a wider range, so listen to what happens to the sound around the whistle as well.
+
+When two or more adjustments land on the same fader, the strongest one wins. Tone Trace never adds them together.
+
+- A 12 dB cut and a 6 dB cut give you a 12 dB cut.
+- A 9 dB boost and a 6 dB cut give you a 9 dB boost.
+- A 6 dB boost and a 6 dB cut give you a 6 dB cut. The cut wins a tie.
+
+As long as you leave the faders alone, you can try several band counts and return to 120 to get all your original adjustments back. Your project and a Model saved with edits keep them, even if you save at 80 bands.
+
+What if you move a fader at 80 bands? Say two cuts landed on that fader and you change it to a 3 dB cut. When you go back to 120 bands, you'll have one 3 dB cut at the nearest band in place of those two cuts. Your other adjustments come back as you left them. With manual EQ alone, setting that fader to 0 dB clears both cuts.
+
+At one band, a single fader covers the whole range. Moving it replaces all the grouped adjustments. If you want to compare different edits, save a Model before moving the fader.
+
+When you add bands beyond the number you edited, Tone Trace fills in the extra faders between your adjustments. Once you edit at that finer resolution, Tone Trace uses that grid for future changes.
+
+If you've also made a match, these rules apply to your manual adjustments. The learned curve stays in place, so the total shown on a fader can change when its centre frequency moves.
+
+### Trace Curve mode
+
+If all you want to do is raise or lower a band, you can do that with Trace off. Where Trace comes in handy is when you want to know how much of what you're hearing came from the match and how much you changed yourself.
+
+Suppose Tone Trace boosted a band by 6 dB and you pulled it down to 2 dB. The fader reads +2 dB. Press **T** or **F2** and read **Curve Readout**. You'll find the original +6 dB match, your -4 dB trim and the +2 dB result. The output figure also includes Correction Gain.
+
+You can also work through the bands without leaving **Capture and transfer** or **Correction controls**. Tab to **Trace Curve** and check it. With focus on that checkbox, use Left and Right to move between bands and Up and Down to adjust them. On a Bands page, Left or Right takes you to the selected fader. Solo follows unless you lock it.
+
+With Trace on, the highlighted fader and graph marker follow your selection. Click the graph to focus the nearest band, then drag the fader or use the keyboard. Clicking the graph alone leaves the gain unchanged.
+
+With Solo off, focusing a fader can play its centre frequency even with Trace off or the correction frozen. Turn on Tone Notifications and raise Confidence Tone Volume above Off to hear it. Bypass and offline rendering silence these tones.
 
 ### Solo selected band
 
@@ -363,8 +415,8 @@ Solo follows the jump unless you have locked it. Press **Escape** to cancel a se
 
 1. Start playback. Focus a band or select a Bands page.
 2. Press **S** or check **Solo selected band**. A single band plays when its gain control has focus. With Trace off, selecting a Bands page plays the range covered by that page. With Trace on, it selects the first band on that page.
-3. Move to another band or page to change the frequency range. The header shows the band numbers and frequency limits. An amber strip marks the range on the graph.
-4. Press **L** or check **Lock solo** to keep listening to the same range while navigating. Press **L** again to unlock it.
+3. Move to another band or page to change the frequency range. The header shows the frequency limits and reminds you that Solo affects renders. An amber strip marks the range on the graph.
+4. Press **L** or check **Lock solo** to keep listening to the same range while navigating. Press **L** again to hear the band or page you moved to. If you were browsing peaks, unlocking takes you straight to the band nearest the last peak you chose.
 5. Press **S** again or uncheck **Solo selected band** to hear the full mix.
 
 **Solo stays on when you close the plug-in window.** The project saves the range and lock setting for each instance. Bypass temporarily passes the full signal. Reset Tone Trace clears solo.
@@ -379,9 +431,69 @@ During offline rendering, Tone Trace suppresses its generated tones so they are 
 
 ### Notification settings
 
-**Tone Notifications** turns generated feedback tones on or off, including confidence tones, warning sweeps, page sweeps, and Trace Curve navigation tones. Default: **On**.
+**Tone Notifications** turns generated feedback tones on or off, including confidence tones, the double ding when capture is full, warning sweeps, page sweeps, and Trace Curve navigation tones. Default: **On**.
 
 **Confidence Tone Volume** controls notification and trace-tone level, from **-60 to -12 dB**. **-60 dB** is shown as **Off** in the accessible host text. Both settings are in **Options...** on every page.
+
+## Find a sustained peak
+
+Suppose you hear a whistle behind a voice and want to know where to start looking. Play that section and press **A**. With a mouse, open **Capture and transfer**, click **Match and Analysis**, then choose **Analysis → Find sustained peak**. Leave the editor open while Tone Trace listens.
+
+Tone Trace listens to the input before EQ and Solo. It looks for frequencies that repeatedly stand out above the sound on either side. A search leaves your gains alone and runs only when you ask. Finish capturing or matching before you start.
+
+### Use a short sample to find a frequency
+
+Suppose a microphone feeds back for a split second in the middle of a speech. You can hear it plain as day, but Tone Trace says “No sustained peak.” Over the whole passage, it's right. Give it just the part you want it to hear.
+
+1. In your recording software, select the little bit of audio that contains the squeal. If you're looking for a motor whine, try a pause between words where you can hear the motor by itself. There's no need to save a separate file.
+2. Press **A** just before the sound and **A** again just after it. The second press finishes the search using what Tone Trace heard. With a mouse, choose **Analysis → Finish search**.
+3. If the sound goes by too quickly to catch, loop the selection. Once it's repeating, start the search and let it hear a few passes. Finish the search before you stop the loop.
+4. Turn looping off and play the original passage. With Solo off and the result band focused, press **S** to listen to that band, then **S** again to hear it in context. Make sure you've found the sound you meant to change before you cut anything.
+
+A short sample can help you find a frequency. It doesn't tell you whether that frequency needs cutting throughout the recording. If the squeal happens only once, you may want to limit the correction to that spot.
+
+### Finish or cancel a search
+
+Left to finish on its own, a search takes about 18 seconds in Voice, 12 in Drums, 14 in Bass/Synth and 16 in Full Mix or Custom Max Capture. Pauses count if your host keeps sending silence. Workflow Status tells you when the search is running.
+
+Press **A** again or choose **Analysis → Finish search** to use the audio collected so far.
+
+Press **Escape** or choose **Analysis → Cancel search** to discard the unfinished search and keep your previous results. If you're typing a value or using Find, Escape closes that entry first. “Too little audio” means Tone Trace received less than 20 milliseconds. Your previous results are still available.
+
+Closing the editor, changing the band resolution or starting an offline render stops an unfinished search.
+
+### Read the graph and listen to the result
+
+During the search, press **F**, enter a frequency and choose **Inspect** to read the nearest measured frequency and its input level without jumping. You might ask for 1000 Hz and get a reading at 1002 Hz. At the edge of the search range, a measurement can straddle the limit. Inspect gives the measurement centre, while the reported peak stays within the search range. The graph groups nearby readings to keep narrow peaks visible. Inspect reads the individual measurement.
+
+If the search finds a sustained peak, Tone Trace reports the strongest one and normally focuses the nearest fader. The fader's centre frequency can differ from the peak. If the sound drifts, Tone Trace reports a representative frequency rounded to the measurement grid. The violet triangle and **Last peak** label mark that result while you inspect other frequencies.
+
+If the fader says **Out of range**, you can still listen to the band. Widen the correction range to adjust it. If Solo is on, you hear that band. If Solo is locked, you hear “Band locked.” You can still browse results. Focus and the sound stay put until you unlock Solo. Tone Trace also leaves you in place while you type, use a dialog or work outside the editor.
+
+Press **Shift+A** or choose **Analysis → Last result** to repeat the result without moving. If you change resolution after the search, this gives you the new band number for the same frequency.
+
+### Find a quieter peak
+
+You can explore the peaks Tone Trace found in two ways. Press **W** to work your way from strongest to weakest, or **U** to work your way from lowest to highest frequency. Hold **Shift** with either key to reverse direction.
+
+Say the strongest peak is the note a violinist is playing, and you're trying to find a quieter whistle from the bow. If you can hear that the whistle is higher than the note, try **U**. If all you know is that it's quieter, try **W**.
+
+Suppose the strongest peak is at 250 Hz, the next strongest at 4 kHz and the weakest at 1 kHz. Starting at 250 Hz, **W** takes you to 4 kHz. Starting at the same 250 Hz, **U** takes you to 1 kHz.
+
+**Tab** and **Shift+Tab** move through the controls on the page, including each band fader. **W** and **U** take you straight to the next search result, even if it's several bands away. Two peaks can also share a fader. In that case the reported frequency changes while Solo continues to play the same band.
+
+Both orders wrap around. You can switch between them at any time or use the same commands in **Analysis**. With one peak, press **W** or **U** or choose **Analysis → Go to peak** to return to its band.
+
+A little drift or vibrato can still qualify. A wider vibrato may produce several peaks, and a pitch that travels too far may never qualify. See [The whistle or motor noise keeps changing pitch](#the-whistle-or-motor-noise-keeps-changing-pitch).
+
+You can stop playback and browse the results. Closing and reopening the editor keeps your last completed search and your place in the list for this instance. Results aren't saved with the project.
+
+### Adjust peak search settings
+
+Press **O** for **Options**. Both settings are saved with this instance and take effect on your next search.
+
+* **Peak minimum (dBFS)** defaults to **Auto**. This follows the input level so you can search a quiet track without turning it up. To use a fixed minimum, enter a number from **-120** to **0**. For example, **-80** ignores individual peaks below -80 dBFS. This measures each frequency, so the reading can be much lower than your track meter. Type **Auto** to switch back.
+* **Peak prominence (dB)** controls how far a peak has to stand above the sound on either side. The default is **6**. Lower it to include less distinct peaks or raise it to narrow the list. The range is **1** to **30**. Lowering this below 6 can help you find a steady tone. Tone Trace still needs at least 6 dB of prominence to follow a moving peak.
 
 ## Reading the curves
 
@@ -401,7 +513,11 @@ The report describes what was measured. It does not decide whether the recording
 
 ### Reading the Match graph
 
-The graph draws three curves:
+A fresh EQ starts flat. With manual adjustments or an imported Model, the graph shows your EQ including output gain. A Model doesn't contain the original spectra.
+
+During a peak search the violet line shows the incoming signal on its own scale, from −130 dBFS at the bottom to 0 dBFS at the top. The numbered ticks don't measure that line. Use **Inspect** for an exact input reading.
+
+With both recordings measured, the graph shows three curves:
 
 - **Reference** — the sound you want to match, shown as a thin warm-colored line.
 - **Target** — the sound being corrected, shown as a thin dashed blue line.
@@ -409,7 +525,7 @@ The graph draws three curves:
 
 Reference and Target are displayed relative to their own broad level so the graph emphasizes **tonal shape rather than loudness difference**. The Correction + gain curve shows Correction dB including the global output trim.
 
-The graph's vertical range adapts to the curves. The dB axis shows the current levels and the legend says **Auto scale (dB)**. This changes the drawing scale, not the learned match. Exact values are available in Curve Readout.
+The graph's vertical range adapts to the curves. The dB axis shows the current levels and the legend indicates automatic scaling. This changes the drawing scale, not the learned match. Exact values are available in Curve Readout.
 
 With Trace Curve off, moving the pointer across the graph places a dashed cursor line. **Curve Readout** gives the frequency, Reference and Target levels relative to their respective means, and Correction + gain at that point. Trace Curve also updates the readout. A new instance briefly explains these ways of inspecting the curve.
 
@@ -419,13 +535,15 @@ With Trace Curve off, moving the pointer across the graph places a dashed cursor
 
 Capture Time counts audio accepted by Tone Trace, not elapsed playback time. Very quiet material and gaps can be rejected. Standard modes hold about **30 seconds** per Reference or Target; **Custom Max Capture** holds about **60 seconds**.
 
+With Tone Notifications on, you’ll hear two short dings when the Reference or Target is full. This tells you Tone Trace has stopped collecting audio. You can move on as soon as you’re happy with the confidence level. There’s no need to wait for the dings.
+
 At the limit, Status says **Capture full; continue workflow** and the capture stops adding samples. Continue to the next step. A full Target is allowed to proceed even if confidence is still zero; the confidence reading stays honest, and Preview is where you decide whether the result is useful.
 
 Reference readiness and confidence are different checks. A ready Reference can be saved even if its confidence has not reached Low. If Learn Target is refused with **Cannot save yet; keep capturing**, return to Reference playback and gather more useful audio. If Correct Target is refused, continue Target capture.
 
 ### Capture Confidence
 
-**Capture Confidence** is a read-only reliability indicator for the material accepted so far. Tone Trace reports four practical levels: none, low, medium, and high. Some hosts display the same information as values between 0 and 1.
+**Capture Confidence** is a read-only reliability indicator for the material accepted so far. Tone Trace reports four practical levels: none, low, medium, and high. Some hosts display the same information as values between 0 and 1. Importing a Model supplies no capture measurement, so Workflow status omits confidence and the host value returns to zero.
 
 The rising sweeps mark low, medium, and high confidence; the high-confidence sweep rises highest and lasts longest. If confidence falls, a descending sweep signals the change. Listen for the high-confidence cue rather than simply counting every sweep you hear.
 
@@ -451,6 +569,8 @@ Confidence is not a promise that the capture represents the full range of the re
 | `Analyzing` | Tone Trace is calculating or updating the Correction. |
 | `Preview correction` | A Correction is active but not frozen. |
 | `Frozen correction` | Learning is stopped; the saved Correction is active. |
+| **Channel count changed. Restart capture** | The input changed between mono and stereo. Choose **Cancel Capture**, check the routing and start that capture again. |
+| **Non-finite audio. Restart capture** | The input contained invalid sample values. Check the audio and any effects before Tone Trace, then cancel and restart that capture. |
 | `Capture full; continue workflow` | The accepted-audio buffer is full: about 30 seconds in standard modes or 60 seconds in Custom Max Capture. Continue to the next workflow step. |
 | `Invalid or contaminated capture` | A requested operation could not use the current audio or imported data. |
 | `Correction update still completing` | Tone Trace is still finishing the previous Correction change. This should be brief; wait for it to settle before making another correction-changing edit. |
@@ -473,26 +593,12 @@ Use **Import** and **Export** on Capture and transfer to save or load a Referenc
 
 - **Reference Curve** (`.tts`) lets someone match their recording to yours.
 - **Target Curve** (`.tts`) lets someone apply a different Reference to your Target. They must learn or import a Reference first.
-- **Correction Model** (`.ttm`) lets someone keep working on your EQ. Choose **Include edits** if prompted. Manual EQ saves directly. The recipient needs Tone Trace EQ 2.0 to restore your edits.
+- **Correction Model** (`.ttm`) lets someone keep working on your EQ. Choose **Include edits** if prompted. Manual EQ saves directly. Tone Trace 2.0 opens the EQ at the saved band count. To recover the original adjustments after changing the band count, use 2.1 or later.
 - **Impulse response** (`.wav`) lets someone use the EQ in a convolution processor. They can hear the result but cannot adjust the individual bands in the file.
 
 To share a learned match with someone using Tone Trace 1.3 or earlier, choose **Learned only**. This saves a version 1 Model without your adjustments. An unedited match already saves in that format.
 
 A Model contains neither the Reference nor the Target. To let someone redo the match, send both curve files. Use names such as `Narration Reference.tts` and `Narration Target.tts` so the recipient can tell them apart.
-
-### Using a Tone Trace Model in Tonal Alloy
-
-[Tonal Alloy](https://github.com/Nick6489/TonalAlloy) lets you turn a Tone Trace match into a few EQ bands you can adjust and automate in your DAW. Suppose you matched a replacement line of narration to the surrounding dialogue. The voice now sounds right, but a few consonants sound too bright. In Tonal Alloy, you can automate the gain of a high-frequency band for those words while leaving the rest of the line alone.
-
-1. In Tone Trace, choose the file that suits your goal.
-   - **Start with the learned match.** Press **E** or choose **Export → Correction Model**. Choose **Learned only** if prompted. An unedited match saves directly. This gives Tonal Alloy a version 1 `.ttm` file without your manual adjustments or Correction Strength setting.
-   - **Start with your edited match or manual EQ.** Press **E** and choose **Include edits** if prompted. Manual EQ saves directly. Tonal Alloy reads the finished curve from the version 2 `.ttm` and fits its own bands to it.
-   - **For older builds that cannot open version 2**, press **I** to export a WAV impulse response. If Solo is on, choose **Full IR** to include the entire Correction.
-2. Open Tonal Alloy on the Target track. Start with a flat EQ if you want to compare the two plug-ins directly. Tonal Alloy adds the imported bands to any already in use.
-3. Press **Ctrl+O** in Tonal Alloy and select the file. Compare the offered band counts and their reported differences from the original curve. Fewer bands give you fewer controls to manage. More bands can follow finer details.
-4. Bypass Tone Trace before listening through Tonal Alloy so you apply the correction only once. To compare, switch between the two plug-ins with only one active at a time. Adjust or automate the bands you want to change.
-
-Tonal Alloy approximates the curve, even when you import a WAV. Keep Tone Trace active and bypass Tonal Alloy if you need the exact response. Nick's [Curves of Tone Trace](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md) guide explains how the fit works and reports his measurements.
 
 ### Export a curve or impulse response
 
@@ -507,7 +613,7 @@ The editor can export:
 
 A Reference does **not** require a completed match before it can be exported. After a live Reference is usable, choosing **Learn Target** commits it; **Export → Reference Curve** can then save it even while Tone Trace is waiting for Target material. This is useful for building a library of microphone, voice, room, or processing-chain References.
 
-The exported IR is mono 32-bit floating point and contains the linear Correction only. It does not contain the Emergency Clip Guard.
+The exported IR is a mono 32-bit floating point WAV. **Full IR** contains the linear Correction. **Soloed IR** also includes the selected listening range. It does not contain the Emergency Clip Guard.
 
 The IR reflects the Correction that is active when you export it, including the currently selected Match Mode and rendering choices such as Correction Strength, Q / Sharpness, Correction Gain, Correction Range, and manual band trims. If you change those settings afterward, export a new IR to capture the new version of the Correction.
 
@@ -557,33 +663,65 @@ An impulse response (IR) stores the EQ response in a WAV file for use in a convo
 
 For a ReaVerb setup that reproduces the Correction by itself, see [An exported IR does not sound like Tone Trace in ReaVerb](#an-exported-ir-does-not-sound-like-tone-trace-in-reaverb).
 
+### Using a Tone Trace Model in Tonal Alloy
+
+[Tonal Alloy](https://github.com/Nick6489/TonalAlloy) lets you turn a Tone Trace match into a few EQ bands you can adjust and automate in your DAW. Suppose you matched a replacement line of narration to the surrounding dialogue. The voice now sounds right, but a few consonants sound too bright. In Tonal Alloy, you can automate the gain of a high-frequency band for those words while leaving the rest of the line alone.
+
+1. In Tone Trace, choose the file that suits your goal.
+   - **Start with the learned match.** Press **E** or choose **Export → Correction Model**. Choose **Learned only** if prompted. An unedited match saves directly. This gives Tonal Alloy a version 1 `.ttm` file without your manual adjustments or Correction Strength setting.
+   - **Start with your edited match or manual EQ.** Press **E** and choose **Include edits** if prompted. Manual EQ saves directly. Tonal Alloy reads the finished curve from the version 2 `.ttm` and fits its own bands to it.
+   - **For older builds that cannot open version 2**, press **I** to export a WAV impulse response. If Solo is on, choose **Full IR** to include the entire Correction.
+2. Open Tonal Alloy on the Target track. Start with a flat EQ if you want to compare the two plug-ins directly. Tonal Alloy adds the imported bands to any already in use.
+3. Press **Ctrl+O** in Tonal Alloy and select the file. Compare the offered band counts and their reported differences from the original curve. Fewer bands give you fewer controls to manage. More bands can follow finer details.
+4. Bypass Tone Trace before listening through Tonal Alloy so you apply the correction only once. To compare, switch between the two plug-ins with only one active at a time. Adjust or automate the bands you want to change.
+
+Tonal Alloy approximates the curve, even when you import a WAV. Keep Tone Trace active and bypass Tonal Alloy if you need the exact response. Nick's [Curves of Tone Trace](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md) guide explains how the fit works and reports his measurements.
+
 ## Saving your project
 
 Your project stores the Correction, settings and manual band adjustments, along with any available Reference and Target measurements. You can reopen the project without the original `.tts`, `.ttm` or exported impulse response files.
 
-The raw captured audio is the one thing Tone Trace does not store in the project. It keeps the compact information learned from that audio instead.
+The project leaves out the raw recordings and peak search results. You can close and reopen the editor to revisit a completed search while the instance stays loaded.
 
-A saved learned Correction reopens as **Frozen**. A manual EQ remains editable. If you save during an incomplete capture, Tone Trace returns to **Ready** when you reopen the project.
+A saved learned Correction reopens as **Frozen**. A manual EQ remains editable. An unfinished capture does not resume when you reopen the project.
 
 Host undo and autosave state requests do not intentionally interrupt a live capture.
 
 ## Automation and processing cost
 
-Individual band gains, Solo selected band and Lock solo are saved with the project. They are unavailable as host automation parameters.
+The parameter list starts with **Correction**, followed by the bands in groups of ten. **Options** contains **Tone Notifications** and **Confidence Tone Volume**. Your host decides how to present these groups and its bypass control.
 
-You can automate **Correction Gain**, **Enable Emergency Clip Guard**, **Emergency Clip Guard Ceiling**, **Confidence Tone Volume**, **Tone Notifications**, and **Bypass** in your host. Tone Trace smooths gain changes and reads automation once per audio block, so a change can land slightly after the point you drew.
+Each band has a number and a centre frequency. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
 
-**Maximum Correction**, **Strength**, **frequency range (Low and High)**, **Q / Sharpness**, and **Full Correction Range** can also be automated and adjusted through REAPER/OSARA. Tone Trace recalculates the Correction when you change them, without restarting capture. You may hear a short delay before the new setting takes effect. If you make several changes quickly, Tone Trace may apply only the latest setting. These controls do not provide sample-accurate automation. For offline rendering, use static Correction settings and wait for the Correction to finish updating before rendering or exporting.
+**Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace asks the host to hide inactive bands. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
 
-In a host’s generic controls, **Workflow Step** reaches the same capture commands as the Select mode menu. Correct requires a usable Target, and Freeze requires an available correction. Read **Workflow Status** for feedback after a request.
+Start captures and searches in the editor. You’ll also find Match Mode, Solo, Lock solo, Trace Curve and the status readouts there. Browsing the host parameter list can’t start a capture or reset the EQ.
 
-**Match Mode**, **Resolution**, and **Workflow Step** remain non-automatable. Set them by hand: they change capture interpretation, resample manual band edits, or run capture/analysis/reset commands. Check existing automation lanes for these controls when opening older projects.
+Tone Trace smooths changes to Correction Gain. Changes to bands, resolution and the shape of the correction require a background recalculation. Several quick changes can be combined. Allow time for the EQ to catch up. For offline rendering, use static settings for those controls and let the correction settle before you render. Don’t rely on fast envelope moves landing at an exact sample.
 
 Bypass lets you hear the dry input and switch straight back to the Correction. Tone Trace keeps processing while bypassed. To free up CPU, deactivate the plug-in or freeze the track in your host.
 
 If you're running several instances, each one sets aside memory when you start a capture. A standard stereo capture uses about 23 MB at 48 kHz or 92 MB at 192 kHz. Custom Max Capture doubles those figures. Tone Trace can keep that memory for the next capture until the host prepares the idle plug-in again or removes it. Analysis and reports can temporarily use more.
 
 ## Troubleshooting
+
+### Why is the boost at 20 Hz smaller than the fader says?
+
+The fader shows the adjustment you asked for. A very narrow boost or cut at the bottom of the EQ can measure several dB less than that. The filter has a limited length, so it rounds off very sharp changes. This applies to playback and to the exported impulse response. Try fewer bands if you want a broader adjustment, and listen to the result before adding more gain.
+
+### I heard feedback but the search found nothing
+
+A brief squeal can get lost in a long search. [Select a short sample and loop it](#use-a-short-sample-to-find-a-frequency), then press **A** to start and **A** again to finish. **Escape** discards the attempt.
+
+### The whistle or motor noise keeps changing pitch
+
+Try finding it with **30 bands** first. Tone Trace uses a shorter listening window for each measurement at 60 bands or fewer. That can make it easier to follow a wandering tone. Above 60 bands it can separate frequencies that are closer together.
+
+1. Press **R**, then **Enter**. Type **30**, press **Enter** and search with **A** while the sound plays.
+2. Once you've found it, use **R** and **Enter** again to try **90** or **120** bands for finer adjustments.
+3. Press **Shift+A** to hear the same frequency and its new band number. To move there, press **F**, type the frequency and press **Enter**. Listen with **S** and turn Solo off when you're done.
+
+Changing resolution won't remeasure the recording. To see whether there are two tones close together, replay the passage and run a fresh search at the higher resolution. Search before making narrow edits when possible.
 
 ### Status stays on "no valid audio"
 
@@ -606,6 +744,10 @@ That is fine. Once the Reference is usable, you can stop playback, prepare or lo
 ### The match sounds like the opposite of what I wanted
 
 Check the capture order. **Reference is the sound you want. Target is the sound you are correcting.** Reversing them creates the inverse Correction.
+
+### I hear ringing after cutting a frequency by hand
+
+Try reducing **Correction Resolution** a little. Press **R** and adjust the band count while listening to the same passage. If the wider cut takes too much of the surrounding sound with it, go back to the original band count and try a shallower cut. See [what happens to your edits when you change the band count](#what-happens-to-my-edits-when-i-change-the-band-count).
 
 ### The finished match sounds boxy, hollow, echoey, or ringy
 
@@ -654,41 +796,21 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 
 | Parameter | Range | Default | Editor location | Host automation |
 | --- | --- | --- | --- | --- |
-| Workflow Step | 0–7 | 0 | Capture commands and Options reset | No |
-| Status | 0–30 | 0 | Workflow Status on every page | Read-only |
-| Last Command | 0–7 | 0 | Workflow Status on every page | Read-only |
 | Match Mode | 0–4 | Voice | Capture | No |
 | Maximum Correction | 1–60 dB | 18 dB | Correction | Yes |
 | Full Correction Range | Off/On | Off | Correction | Yes |
 | Correction Strength | -1 to +1 | +1 | Correction | Yes |
-| Correction Resolution | 1–120 bands | 30 | Correction and Bands (R) | No |
+| Correction Resolution | 1–120 bands | 30 | Correction and Bands (R) | Yes |
 | Correction Range Low | 10–18000 Hz | 10 Hz | Correction | Yes |
 | Correction Range High | 20–30000 Hz | 30000 Hz | Correction | Yes |
 | Correction Q / Sharpness | 0.5–1.5 | 1.0 | Correction | Yes |
 | Correction Gain | -24 to +12 dB | 0 dB | Correction, Output | Yes |
 | Enable Emergency Clip Guard | Off/On | On | Correction, Output | Yes |
 | Emergency Clip Guard Ceiling | -12 to +20 dBFS | +6 dBFS | Correction, Output | Yes |
-| Confidence Tone Volume | -60 to -12 dB | -12 dB | Options (O) | Yes |
-| Capture Confidence | 0–1 | 0 | Workflow Status on every page | Read-only |
-| Curve Drift | 0–60 | 60 | Workflow Status on every page | Read-only |
-| Capture Time | 0–3600 s host range | 0 | Workflow Status on every page | Read-only |
-| Tone Notifications | Off/On | On | Options (O) | Yes |
 | Bypass | Off/On | Off | Every page (B) | Yes |
-
-Capture Time measures accepted audio up to 30 seconds in standard modes and 60 seconds in Custom Max Capture. Individual bands, Find, Trace Curve, Solo, Lock solo and file commands are editor controls without host automation lanes.
-
-### Workflow Step values
-
-| Value | Command |
-| --- | --- |
-| 0 | No action |
-| 1 | Learn Reference |
-| 2 | Save Reference and Learn Target |
-| 3 | Correct Target |
-| 4 | Freeze Correction |
-| 5 | Arm Reset |
-| 6 | Confirm Reset |
-| 7 | Cancel Reset |
+| Band gain | See [fader limits](#why-does-a-fader-sometimes-go-past-maximum-correction) | 0 dB before matching | Bands | Yes |
+| Tone Notifications | Off/On | On | Options (O) | Yes |
+| Confidence Tone Volume | -60 to -12 dB | -12 dB | Options (O) | Yes |
 
 ## Credits
 

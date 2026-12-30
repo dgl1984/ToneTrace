@@ -73,6 +73,20 @@ int main()
         [](float a, float b) { return std::abs(a) < std::abs(b); });
     require(std::abs(peak) <= 0.2501F, "tone exceeded requested linear gain");
 
+    tone.startCaptureFull(sampleRate);
+    std::vector<float> pair(16000);
+    for (std::size_t offset = 0; offset < pair.size(); offset += 127)
+    {
+        float* out = pair.data() + offset;
+        tone.render(&out, 1, std::min<std::size_t>(127, pair.size() - offset), sampleRate, 0.25F);
+    }
+    require(!tone.active() && *std::max_element(pair.begin(), pair.end()) > 0.24F
+            && *std::max_element(pair.begin(), pair.end()) <= 0.25F
+            && std::equal(pair.begin(), pair.begin() + 4800, pair.begin() + 7800)
+            && std::all_of(pair.begin() + 4800, pair.begin() + 7800, [](float x) { return x == 0; })
+            && std::all_of(pair.begin() + 12600, pair.end(), [](float x) { return x == 0; }),
+            "capture full should play two identical dings separated by silence");
+
     tone.start({ 400.0, 180.0, 220.0 }, sampleRate);
     tone.stop();
     require(!tone.active() && tone.samplesLeft() == 0, "stop did not clear tone state");

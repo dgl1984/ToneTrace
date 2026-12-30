@@ -1,48 +1,46 @@
-# Tone Trace EQ 2.0
+# Tone Trace EQ 2.1
 
-An early Christmas present from Lanes Audio.
+If you hear a whistle behind a voice, how do you find it? Play the passage and press **A**. If it finds a sustained peak, Tone Trace normally takes you to the band nearest the strongest one. Press **S** to hear the band, then **S** again to hear the whole recording. You decide what to change.
 
-[Read the full Tone Trace 2.0 changelog](https://github.com/dgl1984/ToneTrace/blob/main/CHANGELOG.md#20)
+If the whistle lasts only a moment, select that little bit of audio and loop it. Press **A** to start the search and **A** again to finish it. **Escape** cancels the search and keeps your previous results.
 
-## Finding and adjusting bands
+## Finding the sound you want
 
-- Press **R** to focus Correction Resolution without changing its value. From Capture, R opens the Correction page. On a Bands page, you stay on that page.
-- Press **F**, type a frequency such as **1k** or **127.1**, and press **Enter** to move to the nearest band.
-- Press **P** for the greatest positive boost or **C** for the greatest negative cut.
-- **Curve Description** lists each boost and cut, its frequency range and where it reaches its maximum.
-- Press **H** for keyboard help.
+- Press **W** to try a weaker peak or **U** to move up in frequency. Hold **Shift** to go the other way. **Shift+A** repeats the current result without moving you.
+- With a mouse, open **Match and Analysis** on the first page and choose **Analysis**. **Shift+M** opens the same menu from any page.
+- The graph shows the incoming signal during a search. A violet triangle marks the last result so you can see where it falls relative to the nearest fader.
+- Try 30 bands first for a wandering tone. You can increase the band count for finer adjustments. You can return to your original band count to recover your edits.
+- If several adjustments share a fader, the strongest wins. A cut wins a tie with a boost. Moving that fader replaces only the adjustments grouped there.
+- Peak search follows modest drift and vibrato. Options lets you adjust prominence and switch between an automatic minimum level and a fixed level in dBFS.
 
-## Accessibility and platform support
+Tone Trace opens as a graphic EQ. You can adjust it and read Curve Description without running a search. The last completed search stays available when you reopen the editor in the same instance. Search results aren't saved with the project.
 
-Windows users can hear announcements directly through NVDA. Keep the supplied controller DLL beside the CLAP plug-in and copy the entire VST3 bundle.
+## Automation and matching
 
-The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.0 has not been tested by hand on a Mac or with VoiceOver.** Thanks to [Victor Tsaran](https://github.com/vick08) for the Mac port and VoiceOver work. If you encounter a problem, please [report it](https://github.com/dgl1984/ToneTrace/issues) with your macOS version, host and plug-in format.
+You can automate individual bands and Correction Resolution. The parameter list starts with Correction, then the band pages, followed by the tone settings in Options. Match commands and status messages stay in the editor.
 
-## Listening to bands
+**Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
 
-With audio playing, press **S** to solo a band or a Bands page. Press **L** to lock the range while you move around the plug-in. Press **S** again to turn solo off.
+To stop learning without resetting the EQ, choose **Match → Cancel Capture**. If you were learning the Target, you can use the same Reference and try again.
 
-**Solo affects renders and stays on when you close the editor.** Your project saves the solo and lock settings. When exporting an impulse response with **I**, choose **Soloed IR** to include the bandpass filter or **Full IR** to export the entire Correction.
+## Before you render
 
-## Saving manual EQ
+Solo follows the selected peak unless you lock it. Solo stays on when you close the editor and affects renders. Turn it off to hear the full mix.
 
-You can now save and reopen a manual EQ without capturing a Reference or Target. Press **E** to export a Model and **M** to import it. Press **Shift+M** to open Select mode. The individual bands remain editable.
+## Other changes
 
-See [Terms used in the manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#terms-used-in-this-manual) for the definitions of Reference, Target, Correction and Model.
+- You can automate the Emergency Clip Guard switch separately from its ceiling. The guard starts on when you reopen a project saved before the switch was added.
+- When you unlock Solo, you hear the band or peak you moved to.
+- The first page makes the Match and Analysis menu easier to find. The keyboard guide opens with navigation commands.
+- Imported Models no longer show high capture confidence without a measurement.
+- The manual covers short samples, quieter peaks and changing resolution after a search.
 
-## Sharing Models with earlier versions
+## Installation
 
-Tone Trace EQ 2.0 reads version 1 and version 2 Models. The extension is still `.ttm`.
+Windows x64 includes VST3 and CLAP. Copy the entire VST3 bundle. For CLAP, keep the supplied NVDA controller DLL beside the plug-in.
 
-- **Include edits** saves a version 2 Model with your settings. Manual EQ also uses version 2.
-- **Learned only** saves a version 1 Model for Tone Trace 1.3 and earlier. If you haven't edited the match, Tone Trace saves version 1 automatically.
+The universal macOS installer includes AU, VST3 and CLAP. Hands-on Mac and VoiceOver testing is still outstanding.
 
-For manual EQ, a WAV impulse response lets someone use your settings in a convolution processor. To keep editing the bands, they'll need the Model and Tone Trace EQ 2.0.
-
-## Taking a match into Tonal Alloy
-
-Thanks to [Nick](https://github.com/Nick6489) for [Tonal Alloy](https://github.com/Nick6489/TonalAlloy), which converts a Tone Trace curve into EQ bands you can edit and automate. Tonal Alloy now [reads version 2 Models](https://github.com/Nick6489/TonalAlloy/blob/main/docs/tone-trace.md). Choose **Include edits** to transfer your adjusted curve. For builds that read only version 1, choose **Learned only** or export a WAV impulse response to carry over your adjustments.
-
-See [installation and upgrades](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#getting-started) and [which file to send](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md#which-file-should-i-send).
+[Read the 2.1 manual](https://github.com/dgl1984/ToneTrace/blob/v2.1.0/MANUAL.md) or [see the changelog](https://github.com/dgl1984/ToneTrace/blob/v2.1.0/CHANGELOG.md#21).
 
 Derek, Lanes Audio

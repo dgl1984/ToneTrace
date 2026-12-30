@@ -1,7 +1,7 @@
-# Building and testing Tone Trace 2.0 from source
+# Building and testing Tone Trace 2.1 from source
 
-`VERSION` is the machine-readable package version (`2.0.0`). The public release
-name is `2.0`. The source tree contains one plug-in implementation under
+`VERSION` is the machine-readable package version (`2.1.0`). The public release
+name is `2.1`. The source tree contains one plug-in implementation under
 `plugins/juce`; there is no legacy wrapper fallback.
 
 ## Source layout
@@ -12,7 +12,7 @@ name is `2.0`. The source tree contains one plug-in implementation under
 - `plugins/juce/` — shared JUCE VST3/CLAP processor, editor, state, accessibility,
   correction controller, tests, visual snapshot harness, and CLAP compatibility patch.
 - `cmake/` — release manifest writer and staged-package verification.
-- `.github/workflows/ci.yml` — Windows release verification and Linux engine verification.
+- `.github/workflows/ci.yml` — Windows and macOS package verification, Linux engine verification and release automation.
 - `build_all_windows.bat` — one-command Windows release build and packaging.
 
 Generated builds, downloaded dependencies, binaries, local logs, and distribution
@@ -38,8 +38,7 @@ verification targets, runs all registered CTest suites, runs the source-contract
 check, stages only release files, writes the build manifest, verifies the staged
 package, creates the ZIP, and prints its SHA-256. It never installs a plug-in.
 
-A current Windows build should register 13 tests: three repository-level engine/
-realtime/layout tests plus ten JUCE product/state/accessibility/regression tests.
+Check the registered suites with `ctest --preset windows-release -N`. The current Windows suite has 15 tests. When splitting the run, include the 13 background tests and both focus-sensitive suites (ToneTraceKeyboardControlTests and ToneTraceProcessorStateTests). Run the latter with the desktop available and the DAW closed.
 
 Manual equivalent:
 
@@ -51,10 +50,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File plugins\juce\tests\SourceCon
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\verify_release_notes.ps1
 ```
 
+## Workflow menu acceptance
+
+The standalone test sends keys to the editor window on Windows and checks accessibility actions, focus and queued messages. It cannot verify what a DAW forwards or what a screen reader actually speaks.
+
+In a fresh host project, use physical keys with a screen reader. Check both the button and Shift+M. Open Match with Enter and activate Learn Reference with Enter. Confirm one brief announcement and advancing capture time. Repeat for Target, Correct and Freeze. Check Analysis with Enter and Right Arrow, then finish a search from the menu. Verify result focus, spoken frequency, Escape cancellation and Shift+A after moving away. Check mouse activation and dismissal too. Lock Solo, browse peaks and unlock. Repeat with ordinary fader navigation and confirm that the newest selection is audible immediately. Record the host, format, reader and actual speech.
+
+## Visual regression checks
+
+Run ToneTraceVisualSnapshots with a dedicated disposable output directory. The tool replaces its output directory. Inspect the snapshot manifest, focus layout manifest and images at all four sizes. The search fixture uses a temporary offscreen peer. Check that 844 Hz and 984 Hz both select band 17, the last-peak triangle moves, the Trace marker stays at the band centre and cancellation restores the previous result. Compare the live-match images with the imported-model images. Only the live match should show both measured spectra and confidence.
+
+Check the packaged editor at 100%, 150% and 200% host scaling. Read the Options limits, move through the first page, and verify that the peak result survives pointer movement. Compare with Shift+A using a screen reader.
+
 ## macOS development
 
 The `macos-universal-release` preset configures the same JUCE implementation for
-arm64 and x86_64. For a macOS port, validate the generated formats in
+arm64 and x86_64. On a Mac, validate the generated formats in
 native hosts, exercise state migration and the complete capture/correct/freeze
 workflow, and perform VoiceOver keyboard/accessibility checks.
 
@@ -104,8 +115,8 @@ For manual verification on a Mac with VoiceOver:
   verify that the correction updates without restarting capture. These changes
   use background rebuilds and are not sample-accurate; let static settings settle
   before offline rendering.
-- Confirm Match Mode, Resolution, and Workflow Step remain outside host automation
-  while their existing editor controls remain accessible with VoiceOver.
+- Confirm Correction Resolution is automatable. Match Mode, captures, reset and status belong only to the editor. Compare groups, names and spoken values at 10, 11, 30, 31 and 120 bands. Resize without changing groups. Check old projects, an envelope on Band 17 across resolution changes, inactive writes and restoration.
+- Cancel both captures via Match. Repeat Target with the retained Reference and verify the previous EQ and Solo state.
 
 Passing automated tests or AU validation does not establish VoiceOver behavior;
 record the macOS version, host, format, and manual results before claiming it was
@@ -137,8 +148,8 @@ shared runners. Unsupported-feature skips are reported. Validation is serial.
 To run the same checks against a local staged package, use PowerShell:
 
 ```powershell
-./tools/validate_windows_package.ps1 -Validator pluginval -StageDirectory dist/ToneTrace_EQ_2.0.0_Windows_x64
-./tools/validate_windows_package.ps1 -Validator clap-validator -StageDirectory dist/ToneTrace_EQ_2.0.0_Windows_x64
+./tools/validate_windows_package.ps1 -Validator pluginval -StageDirectory dist/ToneTrace_EQ_2.1.0_Windows_x64
+./tools/validate_windows_package.ps1 -Validator clap-validator -StageDirectory dist/ToneTrace_EQ_2.1.0_Windows_x64
 ```
 
 Complete real-host listening, project save/reload, duplicate/moved instance checks,

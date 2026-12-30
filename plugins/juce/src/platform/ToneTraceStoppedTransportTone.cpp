@@ -43,7 +43,7 @@ struct StoppedTransportTone::Impl final
             const std::lock_guard<std::mutex> lock(mutex);
             commandType = 1;
             frequency = frequencyHz;
-            ++requestSequence;
+            queuedSequence = ++requestSequence;
         }
         cv.notify_one();
     }
@@ -59,19 +59,16 @@ struct StoppedTransportTone::Impl final
             sweepFromHz = fromHz;
             sweepToHz = toHz;
             bandCount = bandCountIn;
-            ++requestSequence;
+            queuedSequence = ++requestSequence;
         }
         cv.notify_one();
     }
 
     void cancel() noexcept
     {
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            commandType = 0;
-            ++requestSequence;
-        }
-        cv.notify_one();
+        // Called from the host render callback. Invalidate both queued and
+        // in-progress requests without taking the worker mutex or waking it.
+        ++requestSequence;
     }
 
     void run() noexcept
@@ -93,8 +90,9 @@ struct StoppedTransportTone::Impl final
                 fromHz = sweepFromHz;
                 toHz = sweepToHz;
                 count = bandCount;
-                sequence = requestSequence.load(std::memory_order_relaxed);
+                sequence = queuedSequence;
                 commandType = 0;
+                if (sequence != requestSequence.load(std::memory_order_acquire)) continue;
             }
 
             if (type == 1)
@@ -127,6 +125,7 @@ struct StoppedTransportTone::Impl final
     std::condition_variable cv;
     std::atomic<bool> terminating { false };
     std::atomic<std::uint64_t> requestSequence { 0 };
+    std::uint64_t queuedSequence = 0;
     int commandType = 0;
     double frequency = 0.0;
     double sweepFromHz = 0.0;

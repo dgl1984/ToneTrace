@@ -5,20 +5,11 @@
 
 namespace tonetrace::ui
 {
-std::vector<int> toneTraceBandPageSizes(int bandCount, int widthCapacity)
+std::vector<int> toneTraceBandPageSizes(int bandCount)
 {
     if (bandCount <= 0) return {};
-
-    constexpr int preferredMaximum = 10;
-    const int capacity = std::clamp(widthCapacity, 1, preferredMaximum);
-    const int pageCount = (bandCount + capacity - 1) / capacity;
-    const int base = bandCount / pageCount;
-    const int extra = bandCount % pageCount;
-
-    std::vector<int> pages;
-    pages.reserve(static_cast<std::size_t>(pageCount));
-    for (int page = 0; page < pageCount; ++page)
-        pages.push_back(base + (page < extra ? 1 : 0));
+    std::vector<int> pages(static_cast<std::size_t>(bandCount / bandsPerPage), bandsPerPage);
+    if (const int remainder = bandCount % bandsPerPage) pages.push_back(remainder);
     return pages;
 }
 

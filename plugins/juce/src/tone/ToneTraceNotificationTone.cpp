@@ -23,8 +23,15 @@ std::optional<SweepSpec> confidenceTransition(int oldLevel, int newLevel) noexce
     return SweepSpec { 400.0, 180.0, 220.0 };
 }
 
+void SweepTone::startCaptureFull(int sampleRate) noexcept
+{
+    start({ 880.0, 880.0, 100.0 }, sampleRate);
+    if (active_) repeatGap_ = std::max(1, sampleRate / 16);
+}
+
 void SweepTone::stop() noexcept
 {
+    repeatGap_ = 0;
     active_ = false;
     phase_ = 0.0;
     samplesLeft_ = 0;
@@ -41,6 +48,7 @@ void SweepTone::start(const SweepSpec& spec, int sampleRate) noexcept
         return;
     }
 
+    repeatGap_ = 0;
     frequencyStart_ = spec.fromHz;
     frequencyEnd_ = spec.toHz;
     samplesTotal_ = static_cast<std::uint64_t>(std::max(
@@ -78,8 +86,17 @@ void SweepTone::render(float* const* output,
     {
         if (samplesLeft_ == 0)
         {
-            stop();
-            break;
+            if (repeatGap_ == 0)
+            {
+                stop();
+                break;
+            }
+            if (--repeatGap_ == 0)
+            {
+                samplesLeft_ = samplesTotal_;
+                phase_ = 0.0;
+            }
+            continue;
         }
 
         const std::uint64_t elapsed = samplesTotal_ - samplesLeft_;

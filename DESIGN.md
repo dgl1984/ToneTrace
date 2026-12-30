@@ -69,11 +69,7 @@ symmetrical by design.
 Capture confidence describes the statistical reliability of material already
 heard; it does not prove that the passage represents future vowels, pitches,
 instruments, or room excitations. The plug-in must therefore keep confidence
-and curve drift as separate status inputs. Current random-window tests support
-an early usable indication at 0.40 confidence, a stricter good-confidence
-indication at 0.50, and a later provisional stable indication that also
-requires minimum elapsed time and sustained low curve drift. Stability must
-return to learning if new material moves the curve. Freeze remains manual.
+and curve drift as separate status inputs. The editor reports Low, Medium or High according to accepted audio time and stability thresholds for the selected mode. See `calculateConfidence` in `plugins/juce/src/capture/ToneTraceCaptureModel.cpp`. Freeze remains manual.
 
 ## Deliberate dynamics boundary
 
@@ -87,13 +83,7 @@ Routine headroom and transparent peak control remain the user's responsibility.
 
 ## Binding accessible workflow
 
-The generic host parameter interface is authoritative. One persistent **Workflow
-Step** parameter contains the entire sequence: Capture Reference; Save Reference
-and Learn Target; Correct Target; Freeze Correction; Arm Reset; Confirm Reset;
-Cancel Reset. The control stays at the selected step. CLAP marks it as a stepped
-enum, and the wrapper also interprets a small directional fractional host move
-(such as REAPER/OSARA sending 1.007 while moving upward from step 1) as the next
-enum step instead of truncating it back to 1.
+The editor owns workflow commands and status. Correction controls, fixed groups of ten ordinal band IDs and tone options form the host parameter tree. VST3 and CLAP adapters mark inactive slots hidden. Host band writes are coalesced on the control timer before the existing background rebuild. The stored source grid remains authoritative for project recall.
 
 Save Reference and Learn Target ends Reference capture before Target capture
 begins. A minimally valid Reference can be saved after the released short

@@ -7,6 +7,8 @@ Set `VERSION` to `MAJOR.MINOR.PATCH`, update the user-facing version text, and
 save `RELEASE_NOTES.md` as UTF-8 without a BOM. Keep the macOS/VoiceOver testing
 status explicit; automated builds do not establish screen-reader usability.
 
+Install the candidate on a test machine. Compare the package version, menu names, keyboard guide and README walkthrough with the shipped editor. Verify that download links and the matching manual refer to the same release.
+
 Validate the notes locally:
 
 ```powershell

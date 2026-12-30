@@ -4,12 +4,12 @@ The Windows VST3 and CLAP formats share one editor and the unchanged released
 1.0.5 DSP engine. Default size is 960x780; minimum is 720x640. Compact layouts
 reduce spacing and row height without shrinking the type. Bypass is the same
 accessible control on every page, beside Options in the global focus order. The header
-also shows workflow status and output gain. Select mode follows the page selector in the Capture tab order. Press Shift+M from any page to open the same workflow menu.
+also shows workflow status and output gain. Match and Analysis follows the page selector in the Capture tab order. Press Shift+M from any page to open the same workflow menu.
 
-Capture starts with Select mode followed by Match Mode. The menu offers Learn Reference, Learn Target, Correct Target and Freeze Correction as their prerequisites become available. The page also provides status, transfers and Curve Description. Status is reachable on every page. Correction
-groups Gain, the guard switch and its dBFS ceiling under Output. Bands use balanced groups of at most ten faders,
+New instances open on Capture and transfer with the graphic EQ ready. The first controls are Match and Analysis and Match Mode. The Analysis submenu starts, finishes or cancels a peak search and recalls or browses the results. The menu offers Learn Reference, Learn Target, Correct Target and Freeze Correction as their prerequisites become available. The page also provides status, transfers and Curve Description. Status is reachable on every page. Correction
+groups Gain, the guard switch and its dBFS ceiling under Output. Bands use fixed groups of ten faders except for a partial last page,
 with frequency labels, a neutral-position mark, and exact dB values. Resolution
-remains available on Bands pages. Bypass is always in the header. When tabs
+remains available on Bands pages. Bypass is in the bottom row on every page. When tabs
 would be too narrow, All pages opens the complete page menu; Down on the
 selected tab opens the same menu. Left/Right and Ctrl+Tab still reach every page.
 Invalid exact-entry messages have a dedicated row, never an overlay on controls.
@@ -24,6 +24,8 @@ Curve highlights the selected fader and marks its position on the output curve.
 Clicking the graph in Trace mode uses the same nearest-band selection as Find.
 The graph stays outside the accessibility tree. Keyboard users can use Find,
 the band faders and Curve Readout to select and edit the same values.
+
+During a requested peak search the live input uses a fixed −130 to 0 dBFS scale independent of the auto-scaled curves. Retain both units in compact and Trace views. After a search the violet triangle marks the last measured peak independently of Trace and hover. Shift+A reads the same result. Solo replaces the ordinary header with frequency limits and render or bypass status.
 
 Graph paths and completed descriptions are cached until profile revision or
 render inputs change. Pointer movement reuses the cached profile and paths.

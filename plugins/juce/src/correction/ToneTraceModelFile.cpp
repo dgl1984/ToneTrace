@@ -1,3 +1,4 @@
+#include "ToneTraceManualBands.h"
 #include "ToneTraceModelFile.h"
 
 #include <algorithm>
@@ -22,15 +23,6 @@ constexpr std::size_t kCurvePoints = 361; // 36 per octave from 20 Hz to 20 kHz
 constexpr int kCurveSampleRate = 192000;
 
 [[noreturn]] void malformed() { throw std::runtime_error("Malformed Tone Trace model"); }
-
-// The grid of manualGainDbAt().
-double manualBandFrequencyHz(const CorrectionModel& model, std::size_t index, std::size_t count)
-{
-    const double low = std::max(model.analysisLowHz, 20.0);
-    const double high = std::min(model.analysisHighHz, 20000.0);
-    if (count <= 1 || high <= low) return std::sqrt(low * high);
-    return low * std::pow(high / low, static_cast<double>(index) / static_cast<double>(count - 1));
-}
 
 // The limits are those of the controls. Host parameters are single precision,
 // so a control at its limit may come out a little beyond it.
@@ -174,6 +166,14 @@ static void validateFile(const ModelFile& file)
     const auto& edits = *file.edits;
     validateEdits(edits);
     if (file.model.resolution != static_cast<int>(edits.manualGains.size())) malformed();
+    if (!edits.sourceBands.empty())
+    {
+        if (edits.sourceBands.size() > kMaximumBands) malformed();
+        const double limit = edits.manualOnly ? 60.0 : 120.0;
+        for (auto gain : edits.sourceBands) requireWithin(gain, -limit, limit);
+        if (!matchesProjection(edits.sourceBands, edits.manualGains))
+            malformed();
+    }
     if (edits.manualOnly)
     {
         if (file.model.analysisLowHz != 20 || file.model.analysisHighHz != 20000
@@ -208,7 +208,12 @@ std::string serializeModelFile(const ModelFile& file)
     const auto bands = edits.manualGains.size();
     stream << "section bands " << bands << '\n';
     for (std::size_t i = 0; i < bands; ++i)
-        stream << manualBandFrequencyHz(file.model, i, bands) << ' ' << edits.manualGains[i] << '\n';
+        stream << bandFrequencyHz(bandRange(file.model), i, bands) << ' ' << edits.manualGains[i] << '\n';
+    if (!edits.sourceBands.empty())
+    {
+        stream << "section source-bands " << edits.sourceBands.size() << '\n';
+        for (const auto gain : edits.sourceBands) stream << gain << '\n';
+    }
     // For other programs: the result, so that they need not know how Tone Trace
     // gets there. Tone Trace itself calculates it again and does not read this.
     stream << "section curve " << kCurvePoints << '\n';
@@ -263,6 +268,13 @@ ModelFile deserializeModelFile(const std::string& bytes)
             file.edits->manualOnly = true;
         }
         if (name == "settings") readSettings(content, *file.edits);
+        if (name == "source-bands")
+        {
+            if (count == 0 || count > kMaximumBands) malformed();
+            file.edits->sourceBands.resize(count);
+            for (std::size_t i = 0; i < count; ++i)
+                parse(content[i], file.edits->sourceBands[i]);
+        }
         if (name == "bands")
         {
             if (count == 0 || count > kMaximumBands || static_cast<int>(count) != file.model.resolution)
@@ -271,7 +283,7 @@ ModelFile deserializeModelFile(const std::string& bytes)
             {
                 double hz = 0.0, gain = 0.0;
                 parse(band, hz, gain);
-                const auto expected = manualBandFrequencyHz(file.model, file.edits->manualGains.size(), count);
+                const auto expected = bandFrequencyHz(bandRange(file.model), file.edits->manualGains.size(), count);
                 if (!std::isfinite(hz) || hz <= 0 || std::abs(hz - expected) > expected * 1.0e-6)
                     malformed();
                 file.edits->manualGains.push_back(gain);

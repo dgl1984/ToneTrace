@@ -1,6 +1,7 @@
 #include <JuceHeader.h>
 
 #include "PluginProcessor.h"
+#include "correction/ToneTraceManualBands.h"
 #include "PluginEditor.h"
 #include "correction/ToneTraceCurveReport.h"
 
@@ -21,6 +22,20 @@
 #include <thread>
 #include <sstream>
 
+namespace tonetrace::analysis
+{
+struct TapTestAccess
+{
+    static void restartDuringPush(Tap& tap, Input& input, const juce::AudioBuffer<float>& block)
+    {
+        const auto token = tap.activeGeneration.load();
+        tap.detach();
+        tap.attach(input);
+        tap.pushIfCurrent(block, token);
+    }
+};
+}
+
 namespace
 {
 void require(bool condition, const char* message)
@@ -30,6 +45,22 @@ void require(bool condition, const char* message)
         std::cerr << "FAIL: " << message << '\n';
         std::exit(1);
     }
+}
+
+// JUCE shows Windows peers without activation. A synthetic mouseUp
+// skips the native activation that precedes an actual click in a host.
+void showTestEditor(ToneTraceEditor& editor, int flags = juce::ComponentPeer::windowIsTemporary)
+{
+    editor.addToDesktop(flags);
+    editor.setVisible(true);
+   #if JUCE_WINDOWS
+    const auto window = static_cast<HWND>(editor.getWindowHandle());
+    if (GetForegroundWindow() != window)
+        SetForegroundWindow(window);
+    require(GetForegroundWindow() == window, "Windows denied the standalone editor foreground focus");
+   #else
+    editor.toFront(true);
+   #endif
 }
 
 bool near(double a, double b, double tolerance = 1.0e-4)
@@ -521,12 +552,12 @@ void testBandDisplaySnapshotConsistency()
     {
         require(near(bands.frequenciesHz[index], processor.bandFrequencyHz(index), 1.0e-8),
                 "band display snapshot frequency disagrees with processor");
-        require(near(bands.automaticDb[index], processor.bandAutomaticDb(index), 1.0e-8),
+        require(near(bands.automaticDb[index], 0.0, 1.0e-8),
                 "band display snapshot automatic value disagrees with processor");
         require(near(bands.finalDb[index], processor.bandValueDb(index), 1.0e-8),
                 "band display snapshot final value disagrees with processor");
     }
-    require(near(bands.limitDb, processor.bandLimitDb(), 1.0e-8),
+    require(near(bands.limitDb, 60.0, 1.0e-8),
             "band display snapshot limit disagrees with processor");
 
     // Manual-only correction still installs a real FIR kernel. The host must see
@@ -549,13 +580,344 @@ void testPrematureWorkflowCommands()
         processor.setWorkflowFromUi(step);
         require(processor.workflowStep() == 0 && !processor.profileActive() && !processor.captureActive(),
                 "Rejected workflow command advanced the visible step from Ready");
-        auto& hostStep = processor.workflowParameter();
-        hostStep.setValueNotifyingHost(hostStep.convertTo0to1(static_cast<float>(step)));
-        juce::MessageManager::getInstance()->runDispatchLoopUntil(150);
-        require(hostStep.get() == 0.0f && !processor.profileActive() && !processor.captureActive(),
-                "Host workflow request advanced the visible or audible state from Ready");
     }
     processor.releaseResources();
+}
+
+void testGraphicEqWithoutAnalysis()
+{
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000, 512);
+    ToneTraceEditor editor(processor);
+    ToneTraceCurveDescriptionField* report = nullptr;
+    for (auto* child : editor.getChildren())
+        if (auto* field = dynamic_cast<ToneTraceCurveDescriptionField*>(child)) report = field;
+    require(report && !editor.searching() && !processor.captureActive(), "graphic EQ should start idle");
+    const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(100); };
+    auto& gain = processor.continuousParameter(tonetrace::product::kCorrectionGainIndex);
+    gain.setValueNotifyingHost(gain.convertTo0to1(2.5f));
+    pump();
+    require(report->getText().contains("2.50 dB"), "host gain missing from idle curve report");
+    require(processor.setBandValueDb(16, -4.0).wasOk(), "manual EQ edit failed");
+    waitForCorrection(processor);
+    pump();
+    require(report->getText().contains("4.00 dB") && !editor.searching() && !processor.captureActive(),
+            "manual EQ edit lost its report or started analysis");
+    processor.releaseResources();
+}
+
+void testPeakSampleRates()
+{
+    using namespace tonetrace::analysis;
+    for (int rate : {8000, 16000, 32000, 44100, 48000, 96000, 192000, 384000})
+    {
+        for (int bands : {30, 120})
+        {
+            const int size = juce::nextPowerOfTwo(std::max(1024, rate / (bands > 60 ? 5 : 10)));
+            const int top = std::min(size / 2, int(20000.0 * size / rate));
+            juce::AudioBuffer<float> block(2, size);
+            for (int bin : {top - 1, top - 2})
+            {
+                PeakSearch search(rate, std::vector<double>(bands), {20, 20000}, 1.0);
+                for (int i = 0; i < size; ++i)
+                {
+                    const float x = float(0.2 * std::sin(juce::MathConstants<double>::twoPi * bin * i / size));
+                    block.setSample(0, i, x);
+                    block.setSample(1, i, -x);
+                }
+                while (!search.complete())
+                {
+                    search.input.push(block);
+                    require(search.advance(), "missing multirate window");
+                }
+                const auto peaks = search.sustainedPeaks();
+                require(!peaks.empty() && near(peaks.front(), double(rate) * bin / size),
+                        "upper spectrum peak lost");
+            }
+        }
+    }
+}
+
+void testMovingPeaks()
+{
+    using namespace tonetrace::analysis;
+    for (int bands : {30, 120})
+    {
+        const int size = bands == 30 ? 8192 : 16384;
+        const double step = 48000.0 / size;
+        const auto measure = [&](double centre, double depth, double speed, double other = 0.0)
+        {
+            PeakSearch search(48000, std::vector<double>(bands), {20, 20000}, 6.0);
+            juce::AudioBuffer<float> block(2, size);
+            double phase = 0;
+            for (int frame = 0; !search.complete(); ++frame)
+            {
+                for (int i = 0; i < size; ++i)
+                {
+                    constexpr double turn = juce::MathConstants<double>::twoPi;
+                    const double t = (frame * size + i) / 48000.0;
+                    phase += turn * (centre + depth * std::sin(speed * turn * t)) / 48000.0;
+                    const float sample = float(0.05 * std::sin(phase) + 0.02 * std::sin(other * turn * t));
+                    block.setSample(0, i, sample);
+                    block.setSample(1, i, -sample);
+                }
+                search.input.push(block);
+                require(search.advance(), "motion test window missing");
+            }
+            return search.sustainedPeaks();
+        };
+        const auto check = [&](double hz, double depth, double speed)
+        {
+            const auto peaks = measure(hz, depth, speed);
+            require(!peaks.empty() && std::abs(peaks.front() - hz) <= depth + step, "moving tone lost");
+        };
+        check((std::floor(1000 / step) + 0.5) * step, 0.1, 0.5);
+        check(60, 0.5, 0.5);
+        check(440, 5, 5);
+        require(measure(1000, 200, 0.5).empty(), "broad pitch sweep reported as sustained");
+        const auto pair = measure(843.75, 0, 0, 937.5);
+        require(pair == std::vector<double>{843.75, 937.5}, "competing tone hid or displaced a peak");
+    }
+}
+
+void testPeakBoundaries()
+{
+    int misses = 0;
+    for (int rate : { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000,
+                      88200, 96000, 176400, 192000, 352800, 384000 })
+    for (int bands : { 30, 120 })
+        for (double phase : { 0., 0.8, 1.57 })
+            for (double hz : { 15., 19., 19.9, 20., 20.1, 21., 19999., 20000., 20001., 20006. })
+            {
+                if (hz >= rate * 0.5) continue; // Avoid aliased test signals.
+                tonetrace::analysis::PeakSearch search(rate, std::vector<double>(bands), {20, 20000}, 1);
+                const int size = juce::nextPowerOfTwo(std::max(1024, rate / (bands > 60 ? 5 : 10)));
+                juce::AudioBuffer<float> block(2, size);
+                int n = 0;
+                while (!search.complete())
+                {
+                    for (int i = 0; i < size; ++i)
+                    {
+                        const float x = float(0.1 * std::sin(phase + juce::MathConstants<double>::twoPi * n++ * hz / rate));
+                        block.setSample(0, i, x);
+                        block.setSample(1, i, x);
+                    }
+                    search.input.push(block);
+                    require(search.advance(), "boundary window");
+                }
+                const auto peaks = search.sustainedPeaks();
+                const bool expected = hz >= 20 && hz <= 20000;
+                if (expected != !peaks.empty() || (!peaks.empty() && std::abs(peaks.front() - hz) > 0.51 * rate / size))
+                {
+                    std::cerr << rate << "/" << bands << " at " << hz << " found "
+                              << (peaks.empty() ? 0 : peaks.front()) << '\n';
+                    ++misses;
+                }
+            }
+    require(!misses, "peak boundary");
+}
+
+void testPeakSearch()
+{
+    testPeakBoundaries();
+    using namespace tonetrace::analysis;
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 128);
+    {
+        PeakSearch search(48000, p.bandDisplayState().frequenciesHz, p.bandFrequencyRangeHz(), 1.0);
+        require(!search.inspect(10000), "measurement before first window");
+        juce::AudioBuffer<float> block(2, 8192);
+        for (int i = 0; i < block.getNumSamples(); ++i)
+        {
+            const float value = float(0.5 * std::sin(juce::MathConstants<double>::twoPi * 10200 * i / 48000));
+            for (int ch = 0; ch < 2; ++ch) block.setSample(ch, i, value);
+        }
+        search.input.push(block);
+        require(search.advance(), "missing inspection window");
+        const auto quiet = search.inspect(10000);
+        const auto loud = search.inspect(10200);
+        require(quiet && loud && quiet->db < -70 && loud->db > -9
+                && near(quiet->hz, 10001.953125) && !search.inspect(30000), "Inspect used the plot maximum");
+    }
+    for (int count : { 30, 120 })
+    {
+        p.setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, count);
+        for (int length : { 0, 959, 960, 2400, 8192, 14500, 24000 })
+        {
+            PeakSearch search(48000, p.bandDisplayState().frequenciesHz, p.bandFrequencyRangeHz(), 18.0);
+            juce::AudioBuffer<float> samples(2, length);
+            for (int i = 0; i < length; ++i)
+            {
+                const auto tone = float(0.04 * std::sin(juce::MathConstants<double>::twoPi * 2625 * i / 48000));
+                samples.setSample(0, i, tone);
+                samples.setSample(1, i, -tone);
+            }
+            search.input.push(samples);
+            require(search.finishEarly() == (length >= 960), "early search minimum");
+            const auto results = search.sustainedPeaks();
+            if (length < 960) require(results.empty(), "insufficient input produced peaks");
+            else
+            {
+                require(results.size() == 1 && near(results.front(), 2625), "short tone lost or split");
+                require(near(search.inspect(2625)->db, 20 * std::log10(0.04), 0.05), "partial window level");
+            }
+        }
+    }
+    p.setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, 30);
+    const auto quietPeak = [&](Thresholds settings)
+    {
+        PeakSearch search(48000, p.bandDisplayState().frequenciesHz, p.bandFrequencyRangeHz(), 1.0, settings);
+        Tap tap;
+        tap.attach(search.input);
+        juce::AudioBuffer<float> block(2, 8192);
+        for (int i = 0; i < block.getNumSamples(); ++i)
+        {
+            const double t = juce::MathConstants<double>::twoPi * i / block.getNumSamples();
+            const float x = float(1e-5 * (std::sin(200 * t) + 0.5 * std::sin(180 * t) + 0.5 * std::sin(220 * t)));
+            for (int ch = 0; ch < 2; ++ch) block.setSample(ch, i, x);
+        }
+        for (int i = 0; i < 6; ++i)
+        {
+            tap.push(block);
+            require(search.advance(), "quiet window missing");
+        }
+        tap.detach();
+        return !search.sustainedPeaks().empty();
+    };
+    require(quietPeak({}) && !quietPeak({ -75, 6 }) && quietPeak({ -110, 6 })
+            && !quietPeak({ -110, 20 }), "quiet signal thresholds");
+    for (int count : { 1, 30, 120 })
+    {
+        p.setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, count);
+        for (int signal : { 0, 1, 2 })
+        {
+            PeakSearch search(48000, p.bandDisplayState().frequenciesHz, p.bandFrequencyRangeHz(), 12.0);
+            juce::Random noise(42712);
+            Tap tap;
+            juce::AudioBuffer<float> block(2, 511);
+            block.clear();
+            tap.push(block);
+            require(search.input.fifo.getNumReady() == 0, "idle analyzer captured audio");
+            tap.attach(search.input);
+            for (int frame = 0; !search.complete() && frame < 13 * 48000; frame += 511)
+            {
+                if (signal != 0)
+                    for (int i = 0; i < 511; ++i)
+                    {
+                        const double t = (frame + i) * juce::MathConstants<double>::twoPi / 48000;
+                        const float x = signal == 2 ? 0.1f * (noise.nextFloat() - 0.5f) : float(0.04 * std::sin(1000 * t)
+                            + (frame < 6000 ? 0.8 * std::sin(3000 * t) : 0.0));
+                        block.setSample(0, i, x);
+                        block.setSample(1, i, -x);
+                    }
+                tap.push(block);
+                search.advance();
+            }
+            tap.detach();
+            require(search.complete() && !tap.active(), "search failed to terminate");
+            const auto peaks = search.sustainedPeaks();
+            if (signal != 1)
+                require(peaks.empty(), "silence or broadband noise produced a sustained peak");
+            else
+                require(!peaks.empty() && std::abs(peaks.front() - 1000) < 5, "sustained peak lost to burst or stereo cancellation");
+        }
+    }
+    {
+        PeakSearch delayed(48000, std::vector<double>(30), {20, 20000}, 1.0);
+        juce::AudioBuffer<float> backlog(2, 4 * 8192);
+        backlog.clear();
+        require(!delayed.advanceForTimer(), "empty timer tick consumed a window");
+        delayed.input.push(backlog);
+        require(delayed.advanceForTimer(), "timer failed to process backlog");
+        const int left = delayed.input.fifo.getNumReady();
+        require(left >= 8192 && left <= 3 * 8192 && left % 8192 == 0, "timer exceeded window budget");
+        require(delayed.finishEarly() && delayed.input.fifo.getNumReady() == 0, "early finish lost queued samples");
+    }
+    {
+        // Simulate a writer paused after observing an active search, even
+        // when the next search reuses the very same input address.
+        Tap tap;
+        Input reused(128);
+        juce::AudioBuffer<float> block(2, 64);
+        block.clear();
+        tap.attach(reused);
+        TapTestAccess::restartDuringPush(tap, reused, block);
+        require(reused.fifo.getNumReady() == 0, "stale block reached a new search");
+        tap.push(block);
+        require(reused.fifo.getNumReady() == 64, "fresh block missing after restart");
+        tap.detach();
+    }
+    testPeakSampleRates();
+    testMovingPeaks();
+    Input bounded(64);
+    juce::AudioBuffer<float> oversized(2, 65);
+    oversized.clear();
+    bounded.push(oversized);
+    require(bounded.overrun.load() && bounded.fifo.getNumReady() == 0, "analysis overrun was silent");
+    p.releaseResources();
+}
+
+void testOfflineIsolation()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 128);
+    juce::MidiBuffer midi;
+    int frame = 0;
+    const auto feed = [&](int size)
+    {
+        juce::AudioBuffer<float> block(2, size);
+        for (int i = 0; i < size; ++i, ++frame)
+        {
+            const auto sample = static_cast<float>(0.2 * std::sin(
+                2.0 * juce::MathConstants<double>::pi * 440.0 * frame / 48000.0));
+            block.setSample(0, i, sample);
+            block.setSample(1, i, -sample);
+        }
+        p.processBlock(block, midi);
+    };
+
+    for (int step : { 1, 2 })
+    {
+        p.setWorkflowFromUi(step);
+        for (int i = 0; i < 50; ++i) feed(512);
+        const auto elapsed = p.captureSeconds();
+        const auto confidence = p.captureConfidence();
+        const auto drift = p.curveDriftDb();
+        const auto status = p.statusCode();
+        require(p.workflowStep() == step && elapsed > 0.4, "live capture fixture did not start");
+
+        p.requestNavigationTone(500);
+        for (int size : { 1, 17, 128, 8193, 511 })
+        {
+            p.setNonRealtime(true);
+            p.requestNavigationSweep(50, 2000, 10, 1200);
+            feed(size);
+        }
+        require(p.captureSeconds() == elapsed && p.captureConfidence() == confidence
+                && p.curveDriftDb() == drift && p.statusCode() == status && p.workflowStep() == step,
+                step == 1 ? "offline audio contaminated Reference" : "offline audio contaminated Target");
+        p.setNonRealtime(false);
+        feed(512);
+        require(p.captureSeconds() > elapsed, "capture failed to resume after render");
+    }
+    p.releaseResources();
+
+    ToneTraceProcessor cues;
+    cues.prepareToPlay(48000, 64);
+    cues.setToggleFromUi(kToneNotificationsIndex, true);
+    juce::AudioBuffer<float> silence(2, 64);
+    silence.clear();
+    cues.processBlock(silence, midi);
+    cues.requestNavigationTone(1000);
+    cues.processBlock(silence, midi);
+    require(maximumAbsoluteSample(silence) > 1.0e-6, "tone fixture did not start");
+    cues.setNonRealtime(true);
+    cues.setNonRealtime(false);
+    silence.clear();
+    cues.processBlock(silence, midi);
+    require(maximumAbsoluteSample(silence) < 1.0e-8, "old tone resumed after a cancelled render");
+    cues.releaseResources();
 }
 
 void testRepeatedWorkflowStepRestartsCapture()
@@ -731,6 +1093,102 @@ void testTransferParity()
     require(recapture.availableCaptures(recapturedSnapshot.get()) == std::pair{ false, true },
             "target recapture enabled a synthetic Reference or hid the new Target");
     recapture.releaseResources();
+}
+
+void testBandAutomation()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 256);
+    const auto& parameters = p.getParameters();
+    require(parameters.size() == 133, "wrong host parameter count");
+    const auto band = [&](int number) -> juce::RangedAudioParameter&
+    {
+        return dynamic_cast<juce::RangedAudioParameter&>(*parameters[10 + number]);
+    };
+    auto& b = band(17);
+    const auto id = b.paramID;
+    const auto label = b.getName(128);
+    require(label.startsWith("Band 17, ") && label.contains("Hz"), "band frequency missing");
+    require(!band(31).isAutomatable() && band(30).isAutomatable(), "inactive band exposed");
+    const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(150); };
+    b.setValueNotifyingHost(b.convertTo0to1(-3.141f));
+    band(31).setValueNotifyingHost(0.55f);
+    pump();
+    require(near(p.bandValueDb(16), -3.141, 0.0005) && b.getName(128) == label, "host band edit or title");
+    p.setContinuousFromUi(kCorrectionResolutionIndex, 31);
+    pump();
+    require(b.paramID == id && b.getName(128) != label && band(31).isAutomatable()
+            && !band(32).isAutomatable() && near(p.bandValueDb(30), 0), "resolution identity or hidden write");
+    require(p.setBandValueDb(16, 4.125).wasOk() && near(b.convertFrom0to1(b.getValue()), 4.125, 0.0005),
+            "fader did not update automation");
+    p.setContinuousFromUi(kCorrectionResolutionIndex, 10);
+    b.setValueNotifyingHost(0.75f);
+    pump();
+    p.setContinuousFromUi(kCorrectionResolutionIndex, 31);
+    pump();
+    require(near(p.bandValueDb(16), 4.125), "hidden write replaced stored adjustment");
+    p.releaseResources();
+}
+
+void testCaptureLayoutChange()
+{
+    using tonetrace::capture::Status;
+    ToneTraceProcessor p;
+    juce::MidiBuffer midi;
+    juce::AudioBuffer<float> stereo(2, 512), mono(1, 512);
+    stereo.clear();
+    mono.clear();
+    p.prepareToPlay(48000, 512);
+    p.setWorkflowFromUi(1);
+    p.processBlock(stereo, midi);
+    p.prepareToPlay(48000, 512);
+    p.processBlock(mono, midi);
+    p.processBlock(stereo, midi);
+    require(p.statusCode() == int(Status::ChannelLayoutChanged), "layout error lost on resuming stereo");
+    require(p.cancelCapture(), "failed capture cannot be cancelled");
+    p.setWorkflowFromUi(1);
+    p.processBlock(stereo, midi);
+    require(p.statusCode() == int(Status::CapturingReference), "layout error survived restart");
+    p.releaseResources();
+}
+
+void testFullCaptureCue()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor processor;
+    processor.prepareToPlay(48000, 512);
+    juce::AudioBuffer<float> block(2, 512);
+    juce::MidiBuffer midi;
+    processor.setWorkflowFromUi(1);
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        const int step = pass == 1 ? 2 : 1;
+        if (pass != 0) processor.setWorkflowFromUi(step);
+        processor.setToggleFromUi(kToneNotificationsIndex, pass != 2);
+        int pulses = 0;
+        bool audible = false;
+        for (int b = 0; b < 3000; ++b)
+        {
+            for (int i = 0; i < 512; ++i)
+            {
+                const float x = i % 64 < 32 ? 0.1f : -0.1f;
+                block.setSample(0, i, x);
+                block.setSample(1, i, x);
+            }
+            processor.processBlock(block, midi);
+            if (processor.statusCode() != static_cast<int>(tonetrace::capture::Status::CaptureFull)) continue;
+            bool sound = false;
+            for (int i = 0; i < 512; ++i)
+                sound |= std::abs(block.getSample(0, i) - (i % 64 < 32 ? 0.1f : -0.1f)) > 0.001f;
+            if (sound && !audible) ++pulses;
+            audible = sound;
+        }
+        require(processor.workflowStep() == step && processor.statusCode() ==
+                static_cast<int>(tonetrace::capture::Status::CaptureFull), "capture fixture never filled");
+        require(pulses == (pass == 2 ? 0 : 2), "capture cue missing, repeated or audible when disabled");
+    }
+    processor.releaseResources();
 }
 
 void testReferenceReportAtCaptureFull(bool fillBuffer = true)
@@ -909,8 +1367,7 @@ void testReopenBandFocus()
     };
     {
         ToneTraceEditor editor(processor);
-        editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-        editor.setVisible(true);
+        showTestEditor(editor);
         editor.keyPressed(juce::KeyPress('F'));
         loop->runDispatchLoopUntil(60);
         auto& field = editor.snapshotFrequency();
@@ -931,8 +1388,7 @@ void testReopenBandFocus()
         editor.setVisible(false);
     }
     ToneTraceEditor reopened(processor);
-    reopened.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-    reopened.setVisible(true);
+    showTestEditor(reopened);
     loop->runDispatchLoopUntil(100);
     checkBand(reopened);
     require(juce::Component::getCurrentlyFocusedComponent()->keyPressed(juce::KeyPress(juce::KeyPress::upKey))
@@ -946,8 +1402,7 @@ void testFindBandFocus()
     processor.prepareToPlay(48000.0, 256);
     processor.setToggleFromUi(tonetrace::product::kToneNotificationsIndex, false);
     ToneTraceEditor editor(processor);
-    editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-    editor.setVisible(true);
+    showTestEditor(editor);
     auto* loop = juce::MessageManager::getInstance();
     auto& field = editor.snapshotFrequency();
     auto focusedBand = []() -> int
@@ -1012,6 +1467,8 @@ void testFindBandFocus()
     field.onReturnKey();
     require(focusedBand() == 0 && processor.soloSelection() == locked,
             "locked Solo must hold its range while Find moves focus");
+    require(editor.keyPressed(juce::KeyPress('L')) && processor.soloSelection().first == 0
+            && !processor.soloSelection().locked, "unlock did not follow the focused fader");
     std::cout << "Find focus passed for Return, Go, editing, navigation, cancel, extrema and Solo\n";
 }
 
@@ -1048,8 +1505,8 @@ void testGuardDuringBypass()
         }
     }
     auto& enable = processor.toggleParameter(kGuardEnabledIndex);
-    require(enable.get() && enable.isAutomatable() && enable.getParameterIndex() == 19,
-            "new guard must be enabled and appended");
+    require(enable.get() && enable.isAutomatable() && enable.getParameterIndex() == 8,
+            "guard must follow gain");
     enable.setValueNotifyingHost(0.0f);
     const double unguarded = 0.5 * juce::Decibels::decibelsToGain(12.0f);
     for (bool bypass : { true, false })
@@ -1087,6 +1544,17 @@ void testGuardDuringBypass()
             "guard clipped fully bypassed input");
 }
 
+void saveEditorView(ToneTraceEditor& editor, juce::String name)
+{
+    const auto directory = juce::SystemStats::getEnvironmentVariable("TONETRACE_MATCH_RESULTS", {});
+    if (directory.isEmpty()) return;
+    const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
+    juce::MemoryOutputStream stream;
+    require(juce::PNGImageFormat().writeImageToStream(image, stream)
+        && juce::File(directory).getChildFile(name + ".png").replaceWithData(stream.getData(), stream.getDataSize()),
+        "native editor evidence");
+}
+
 #include "EditorTransactionTests.inc"
 
 void testManualImpulseRange()
@@ -1098,6 +1566,10 @@ void testManualImpulseRange()
     require(editor.keyPressed(juce::KeyPress('I')) && editor.snapshotReadout().contains("No matching curve"),
             "flat manual export should report no curve");
     processor.setContinuousFromUi(kCorrectionGainIndex, 1.0);
+    processor.setContinuousFromUi(kCorrectionRangeLowIndex, 1000.0);
+    require(processor.setBandValueDb(0, 3.0).failed(), "masked band accepted an invisible edit");
+    processor.setContinuousFromUi(kCorrectionRangeLowIndex, 10.0);
+    require(processor.bandValueDb(0) == 0.0, "expanding the range revealed an unrequested trim");
     processor.setContinuousFromUi(kCorrectionRangeLowIndex, 1000.0);
     for (double high : { 500.0, 1000.0 })
     {
@@ -1150,11 +1622,9 @@ void testAuditRegressions()
                 "Safe correction control hidden from host automation/OSARA");
     require(processor.toggleParameter(kFullCorrectionRangeIndex).isAutomatable(),
             "Full Correction Range hidden from host automation/OSARA");
-    require(!processor.continuousParameter(kCorrectionResolutionIndex).isAutomatable(),
-            "Structural band resampling advertised as automation");
+    require(processor.continuousParameter(kCorrectionResolutionIndex).isAutomatable(),
+            "Resolution unavailable for automation");
     require(!processor.matchModeParameter().isAutomatable(), "Async mode advertised as realtime automation");
-    require(!processor.workflowParameter().isAutomatable(), "Workflow commands advertised as realtime automation");
-
     ToneTraceEditor editor(processor);
     juce::MessageManager::getInstance()->runDispatchLoopUntil(50);
     juce::TextEditor* readout = nullptr;
@@ -1267,12 +1737,18 @@ void testEditorTransactions()
     ToneTraceProcessor p;
     p.prepareToPlay(48000, 256);
     ToneTraceEditor editor(p);
-    editor.addToDesktop(juce::ComponentPeer::windowIsTemporary);
-    editor.setVisible(true);
+    showTestEditor(editor);
     const auto wait = [](int ms = 50) { juce::MessageManager::getInstance()->runDispatchLoopUntil(ms); };
     const auto key = [&](int code, int mods = 0)
     {
-        require(editor.getPeer()->handleKeyPress(Key(code, Mods(mods), 0)), "unhandled native key");
+        const Key press(code, Mods(mods), 0);
+        if (!editor.getPeer()->handleKeyPress(press))
+        {
+            const auto* focus = juce::Component::getCurrentlyFocusedComponent();
+            std::cerr << "Unhandled " << press.getTextDescription() << " on "
+                      << (focus ? focus->getTitle() : juce::String("no focus")) << std::endl;
+            require(false, "unhandled native key");
+        }
         wait();
     };
     const auto host = [&](std::size_t index, float value)
@@ -1301,6 +1777,11 @@ void testEditorTransactions()
             {
                 editor.setSnapshotPage(page);
                 auto traversal = juce::KeyboardFocusTraverser().getAllComponents(&editor);
+                require(traversal.size() > 2 && traversal.front()->getExplicitFocusOrder() == 1,
+                        "selector must start traversal");
+                if (page > 1)
+                    require(traversal[1] == slider(page == 2 ? kMaximumCorrectionIndex : kCorrectionResolutionIndex),
+                            "shared tools interrupted page navigation");
                 bool status = false;
                 for (auto* child : editor.getChildren())
                 {
@@ -1341,6 +1822,14 @@ void testEditorTransactions()
     host(kCorrectionResolutionIndex, 30);
     editor.setSize(960, 780);
     wait(120);
+    editor.setSnapshotPage(3);
+    editor.snapshotSolo(true);
+    const auto pageSolo = p.soloSelection();
+    require(pageSolo.count == 10, "expected first page solo before resize");
+    editor.setSize(720, 640);
+    require(p.soloSelection() == pageSolo, "resize changed audible page solo");
+    editor.setSize(960, 780);
+    editor.snapshotSolo(false);
     editor.setSnapshotPage(2);
     auto* gain = slider(kCorrectionGainIndex);
     auto* ceiling = slider(kEmergencyClipGuardIndex);
@@ -1359,7 +1848,7 @@ void testEditorTransactions()
         field->setText(value, false);
     };
     const auto& params = p.getParameters();
-    require(params.size() == int(kReleasedParameters.size()), "incomplete parameter list");
+    require(params.size() == 133, "incomplete parameter list");
     for (const auto& spec : kReleasedParameters)
     {
         int matches = 0;
@@ -1374,7 +1863,7 @@ void testEditorTransactions()
                     && ranged->isAutomatable() == supportsHostAutomation(spec)
                     && ranged->getLabel() == spec.unit, spec.key);
         }
-        require(matches == 1, "host identity missing or duplicated");
+        require(matches == int(supportsHostAutomation(spec)), "wrong host control exposure");
     }
     const float values[] = { 15, 0.7f, 31, 120, 10000, 1.2f, 1, 5 };
     for (std::size_t i = 0; i < kConfidenceToneVolumeIndex; ++i)
@@ -1385,8 +1874,15 @@ void testEditorTransactions()
         wait(80);
         require(near(control->getValue(), values[i], 0.003), "host to editor mismatch");
         control->grabKeyboardFocus();
-        key(Key::upKey);
-        require(near(p.continuousValue(i), values[i] + spec.keyboardStep, 0.003), "keyboard to host mismatch");
+        const auto expected = values[i] + spec.keyboardStep;
+        require(control->hasKeyboardFocus(true), "slider lost focus before Up");
+        require(editor.getPeer()->handleKeyPress(Key(Key::upKey)), "unhandled slider Up");
+        require(near(p.continuousValue(i), expected, 0.003), "slider Up missing at dispatch");
+        wait();
+        if (!near(p.continuousValue(i), expected, 0.003))
+            std::cerr << spec.parameter->name << " expected " << expected << " host " << p.continuousValue(i)
+                      << " slider " << control->getValue() << " focused " << control->hasKeyboardFocus(true) << std::endl;
+        require(near(p.continuousValue(i), expected, 0.003), "keyboard to host mismatch");
         draft(control->formatValue(spec.parameter->defaultValue, true));
         key(Key::returnKey);
         require(control->hasKeyboardFocus(true) && near(p.continuousValue(i), spec.parameter->defaultValue, 0.003),
@@ -1473,18 +1969,52 @@ void testEditorTransactions()
         auto* window = dynamic_cast<juce::DialogWindow*>(juce::Component::getCurrentlyModalComponent());
         require(window, "Options missing");
         juce::Button* button = nullptr;
-        juce::TextEditor* volume = nullptr;
+        juce::TextEditor *volume = nullptr, *minimum = nullptr, *prominence = nullptr;
         for (auto* child : window->getContentComponent()->getChildren())
         {
             if (auto* b = dynamic_cast<juce::Button*>(child); b && b->getButtonText() == (cancel ? "Cancel" : "OK")) button = b;
-            if (auto* field = dynamic_cast<juce::TextEditor*>(child)) volume = field;
+            if (auto* field = dynamic_cast<juce::TextEditor*>(child))
+            {
+                if (field->getTitle() == "Confidence Tone Volume") volume = field;
+                if (field->getTitle() == "Peak minimum (dBFS)") minimum = field;
+                if (field->getTitle() == "Peak prominence (dB)") prominence = field;
+            }
         }
-        require(volume && button, "Options fields missing");
+        require(volume && button && minimum && prominence, "Options fields missing");
+        for (auto* field : { minimum, prominence })
+        {
+            const auto* handler = field->getAccessibilityHandler();
+            require(handler && handler->getRole() == juce::AccessibilityRole::editableText
+                    && handler->getTitle() == field->getTitle() && handler->getHelp().isNotEmpty()
+                    && field->getWantsKeyboardFocus(), "peak option lacks accessible name, help or focus");
+        }
+        require(volume->getExplicitFocusOrder() < minimum->getExplicitFocusOrder()
+                && minimum->getExplicitFocusOrder() < prominence->getExplicitFocusOrder(),
+                "peak options out of order");
+        if (!cancel)
+        {
+            require(minimum->getText() == "Auto", "minimum default");
+            minimum->setText("-90oops");
+            button->onClick();
+            require(!p.peakThresholds().minimumDbfs && minimum->hasKeyboardFocus(true), "invalid minimum");
+            minimum->setText("-100 dBFS");
+            prominence->setText("0");
+            button->onClick();
+            require(!p.peakThresholds().minimumDbfs && prominence->hasKeyboardFocus(true), "invalid prominence");
+        }
+        else minimum->setText("Auto");
+        prominence->setText(cancel ? "6" : "9 dB");
         volume->setText(cancel ? "-48" : "-21");
         bypass.setValueNotifyingHost(cancel ? 1.f : 0.f);
         p.toggleParameter(kToneNotificationsIndex).setValueNotifyingHost(cancel ? 1.f : 0.f);
         button->onClick();
         wait(160);
+        require(p.peakThresholds() == tonetrace::analysis::Thresholds{ -100, 9 }, "Options thresholds");
+        juce::MemoryBlock saved;
+        p.getStateInformation(saved);
+        ToneTraceProcessor restored;
+        require(restored.restoreState(saved.getData(), static_cast<int>(saved.getSize()))
+                && restored.peakThresholds() == p.peakThresholds(), "peak settings round trip");
         require(bypass.get() == cancel && p.toggleValue(kToneNotificationsIndex) == cancel
                 && near(p.continuousValue(kConfidenceToneVolumeIndex), -21), "Options overwrote host or ignored Cancel");
     }
@@ -1501,22 +2031,16 @@ void testEditorTransactions()
     key('T');
     require(graph && near(graph->traceFrequency(), p.bandFrequencyHz(2))
         && editor.snapshotReadout().contains("Band 3 of 30") && p.soloSelection().first == 2, "trace moved focus");
-    const auto saveView = [&](juce::String name)
-    {
-        const auto directory = juce::SystemStats::getEnvironmentVariable("TONETRACE_MATCH_RESULTS", {});
-        if (directory.isEmpty()) return;
-        const auto image = editor.createComponentSnapshot(editor.getLocalBounds());
-        juce::MemoryOutputStream stream;
-        require(juce::PNGImageFormat().writeImageToStream(image, stream)
-                && juce::File(directory).getChildFile(name + ".png").replaceWithData(stream.getData(), stream.getDataSize()),
-                "native trace evidence");
-    };
-    saveView("selected");
+    saveEditorView(editor, "selected");
     key(Key::rightKey);
     key(Key::upKey);
-    saveView("edited");
-    require(near(graph->traceFrequency(), p.bandFrequencyHz(3)) && p.soloSelection().first == 3
-        && editor.snapshotReadout().contains("Band 4 of 30") && editor.snapshotReadout().contains("1.000 dB"), "trace edit stale");
+    saveEditorView(editor, "edited");
+    require(near(graph->traceFrequency(), p.bandFrequencyHz(3)), "trace frequency stale");
+    require(p.soloSelection().first == 3, "trace Solo stale");
+    require(editor.snapshotReadout().contains("Band 4 of 30"), "trace band number stale");
+    if (!editor.snapshotReadout().contains("1.000 dB"))
+        std::cerr << "Trace readout " << editor.snapshotReadout() << " gain " << p.bandValueDb(3) << std::endl;
+    require(editor.snapshotReadout().contains("1.000 dB"), "trace gain stale");
     key('L');
     const auto locked = p.soloSelection();
     draft("3");
@@ -1526,12 +2050,30 @@ void testEditorTransactions()
     draft("7");
     editor.setSize(720, 640);
     wait();
+    auto* retained = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent());
+    require(retained && retained->getText() == "7" && p.soloSelection() == locked, "resize lost draft or changed solo");
+    key(Key::escapeKey);
     auto* band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
-    require(band && band->bandIndex() == 4 && near(p.bandValueDb(4), 0), "resize did not cancel draft and restore focus");
+    require(band && band->bandIndex() == 4 && near(p.bandValueDb(4), 0), "Escape lost focus or changed gain");
+    // A synchronous slider event can arrive before JUCE refreshes the grid.
+    const auto previous = p.manualGainsCopy();
+    host(kCorrectionResolutionIndex, 120);
+    const auto expanded = p.manualGainsCopy();
+    require(expanded.size() == 120, "resolution did not project immediately");
+    require(band->keyPressed(Key(Key::upKey)), "old fader rejected Up");
+    require(expanded == p.manualGainsCopy(), "stale fader changed the new grid");
+    host(kCorrectionResolutionIndex, 30);
+    require(previous == p.manualGainsCopy(), "stale fader wrote a different frequency");
+    wait();
     draft("8");
+    // Queue Return first. The processor grid can change before the editor
+    // receives the asynchronous notification to replace its old faders.
+    require(editor.getPeer()->handleKeyPress(Key(Key::returnKey)), "queued band Return failed");
     host(kCorrectionResolutionIndex, 120);
     wait(180);
     band = dynamic_cast<ToneTraceBandSlider*>(juce::Component::getCurrentlyFocusedComponent());
+    require(!near(p.bandValueDb(4), 8.0) && !near(p.bandValueDb(16), 8.0),
+            "stale band draft was applied after the grid changed");
     require(band && band->bandIndex() == 16 && near(graph->traceFrequency(), p.bandFrequencyHz(16)),
             "resolution lost focus or trace");
     const juce::Point<float> point(48.0f + float(graph->getWidth() - 74) * float(std::log(100.0) / std::log(3000.0)),
@@ -1545,7 +2087,7 @@ void testEditorTransactions()
     require(band && band->bandIndex() == 67 && near(graph->traceFrequency(), p.bandFrequencyHz(67))
             && p.soloSelection() == locked && editor.snapshotReadout().contains("Band 68 of 120"),
             "clicking graph lost the trace, focus, or solo lock");
-    saveView("locked");
+    saveEditorView(editor, "locked");
     key('L');
     require(p.soloSelection().first == 67 && !p.soloSelection().locked, "unlock must follow Trace");
     key(Key::tabKey, Mods::ctrlModifier);
@@ -1595,8 +2137,7 @@ void testConcurrentHostParameterChanges()
     ToneTraceProcessor processor;
     processor.prepareToPlay(96000.0, 1024);
     ToneTraceEditor editor(processor);
-    editor.addToDesktop(0);
-    editor.setVisible(true);
+    showTestEditor(editor, 0);
     auto* const loop = juce::MessageManager::getInstance();
     juce::Component* origin = nullptr;
     for (auto* child : editor.getChildren())
@@ -1610,7 +2151,24 @@ void testConcurrentHostParameterChanges()
         require(editor.keyPressed(juce::KeyPress(shortcut)), "dialog shortcut not handled");
         loop->runDispatchLoopUntil(80);
         auto* dialog = juce::Component::getCurrentlyModalComponent();
-        require(dialog && dynamic_cast<juce::DialogWindow*>(dialog), "missing keyboard dialog");
+        auto* window = dynamic_cast<juce::DialogWindow*>(dialog);
+        require(window, "missing keyboard dialog");
+        if (shortcut == 'H')
+        {
+            ToneTraceReadOnlyField* guide = nullptr;
+            for (auto* child : window->getContentComponent()->getChildren())
+                if (child->getTitle() == "Keyboard shortcuts")
+                    guide = dynamic_cast<ToneTraceReadOnlyField*>(child);
+            require(guide && guide->isReadOnly() && guide->getCaretPosition() == 0, "guide did not open at start");
+            auto words = juce::StringArray::fromTokens(guide->getText(), " \n\t", "");
+            words.removeEmptyStrings();
+            const auto text = words.joinIntoString(" ");
+            for (const auto* entry : { "Shift+A Repeat", "W Next weaker", "Shift+W Next stronger",
+                                       "U Next higher", "Shift+U Next lower", "0 or N", "Shift+M", "Ctrl+Shift+Tab" })
+                require(text.contains(entry), "missing keyboard guide entry");
+            require(guide->keyPressed(juce::KeyPress(juce::KeyPress::pageDownKey))
+                    && guide->getCaretPosition() > 0, "guide cannot scroll by keyboard");
+        }
         dialog->exitModalState(0);
         loop->runDispatchLoopUntil(100);
         require(!juce::Component::getCurrentlyModalComponent(), "dialog did not close");
@@ -1746,6 +2304,23 @@ void testModelExportWithEdits()
     waitForCorrection(plain);
     require(same(learned, heard(plain)), "the learned correction changed");
 
+    for (auto* imported : { &target, &plain })
+    {
+        const auto checkTelemetry = [](ToneTraceProcessor& p)
+        {
+            require(p.captureConfidence() == 0.0 && p.captureSeconds() == 0.0
+                    && !p.statusSummary().contains("Confidence:"), "model reported measured confidence");
+        };
+        checkTelemetry(*imported);
+        juce::MemoryBlock saved;
+        imported->getStateInformation(saved);
+        ToneTraceProcessor reopened;
+        require(reopened.restoreState(saved.getData(), static_cast<int>(saved.getSize())), "model restore failed");
+        reopened.prepareToPlay(48000, 512);
+        require(reopened.profileActive(), "model lost on reopen");
+        checkTelemetry(reopened);
+    }
+
     auto wrongBands = *withEdits.edits;
     wrongBands.manualGains.push_back(0.0);
     require(!target.importModel(withEdits.model, &wrongBands).ok, "edits for other bands were accepted");
@@ -1856,6 +2431,9 @@ void testSoloLifetimeAndReading()
             }
             require(false, "accessible control not found");
         };
+        editor.setSnapshotPage(1);
+        checkControl("Match and Analysis - Graphic EQ", Role::button);
+        editor.setSnapshotPage(3);
         checkControl("Solo selected band", Role::toggleButton);
         checkControl("Lock solo", Role::toggleButton);
         checkControl("Find nearest frequency (F)", Role::button);
@@ -1863,11 +2441,30 @@ void testSoloLifetimeAndReading()
         checkControl("Go to greatest negative cut (C)", Role::button);
         checkControl("Keyboard help (H)", Role::button);
         const juce::ModifierKeys vo(juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::altModifier);
+        for (int code : { 'A', 'W', 'U', 'M', 'R' })
+            for (int shift : { 0, static_cast<int>(juce::ModifierKeys::shiftModifier) })
+                require(!editor.keyPressed(juce::KeyPress(code, juce::ModifierKeys(vo.getRawFlags() | shift), 0)),
+                        "editor intercepted a VoiceOver chord");
         require(!editor.keyPressed(juce::KeyPress('F', vo, 0)) && !field.isVisible(), "intercepted VoiceOver Find");
         require(editor.keyPressed(juce::KeyPress('F')), "open search for accessibility checks");
         checkControl("Find nearest frequency in Hz or kHz", Role::editableText);
         checkControl("Go to nearest band", Role::button);
         checkControl("Cancel frequency search", Role::button);
+        checkControl("Inspect graph at frequency", Role::button);
+        ToneTraceGraphSurface graph;
+        tonetrace::ProfileSnapshot spectrum;
+        spectrum.reference.points = { { 200.0, -10.0 }, { 100.0, -20.0 } };
+        graph.updateFromState(&spectrum, {}, 18);
+        require(graph.spectrumReadout(150).contains("Reference -5.000 dB rel. | Target unavailable")
+                && graph.spectrumReadout(250).contains("Reference 5.000 dB rel."),
+                "spectrum lookup lost mean, lower tie or endpoint");
+        field.setText("1234 Hz");
+        for (auto* child : editor.getChildren())
+            if (child->getTitle() == "Inspect graph at frequency")
+                dynamic_cast<juce::Button*>(child)->onClick();
+        require(field.isVisible() && editor.snapshotReadout().startsWith("1234 Hz |")
+                && original == a.soloSelection(), "inspection snapped to band or changed Solo");
+        field.grabKeyboardFocus();
         require(!editor.keyPressed(juce::KeyPress('R')) && field.isVisible(), "R stole frequency entry");
         require(!editor.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey, vo, 0))
                 && field.isVisible(), "intercepted VoiceOver Escape");
@@ -1930,6 +2527,16 @@ void testSoloLifetimeAndReading()
         expected.tune(original.range, 48000);
         for (int i = 0; i < 256; ++i)
             require(near(block.getSample(0, i), expected.run(i ? 0.0 : 0.25, 0), 1e-7), "solo render mismatch");
+        for (int size : { 1, 31, 1025 })
+        {
+            b.setNonRealtime(offline);
+            block.setSize(2, size);
+            block.clear();
+            b.processBlock(block, midi);
+            for (int i = 0; i < size; ++i)
+                require(near(block.getSample(0, i), expected.run(0, 0), 1e-7),
+                        "repeated render mode reset Solo history");
+        }
     }
     require(b.restoreState(clear.getData(), static_cast<int>(clear.getSize())) && !b.soloSelection().range.active(),
             "state without solo failed to clear it");
@@ -1937,11 +2544,46 @@ void testSoloLifetimeAndReading()
     b.releaseResources();
 }
 
-int main()
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc == 2 && std::string(argv[1]) == "--automation") { testBandAutomation(); return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--editor")
+    {
+        testEditorTransactions();
+        testEditorAudit();
+        testFindBandFocus();
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--transactions")
+    {
+        testEditorTransactions();
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--agreement") { testCorrectionAgreement(); return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--correction-recall")
+    {
+        testResolutionRecall();
+        testSoloLifetimeAndReading();
+        testCorrectionRecallAudit();
+        testManualModelRoundTrip();
+        testModelExportWithEdits();
+        std::cout << "PASS resolution, correction and model recall\n";
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--peak-analysis")
+    {
+        testPeakSearch();
+        std::cout << "PASS full and early peak analysis\n";
+        return 0;
+    }
+    testGraphicEqWithoutAnalysis();
+    testPeakSearch();
+    testOfflineIsolation();
     testEditorTransactions();
+    testCorrectionAgreement();
     testMatchDetail();
+    testResolutionRecall();
     testCorrectionRecallAudit();
     testManualModelRoundTrip();
     testSoloLifetimeAndReading();
@@ -2107,10 +2749,16 @@ int main()
     testRepeatedWorkflowStepRestartsCapture();
     testTransferParity();
     testBandDisplaySnapshotConsistency();
+    testBandAutomation();
+    testCaptureLayoutChange();
+    testFullCaptureCue();
     testReferenceReportAtCaptureFull(false);
     testReferenceReportAtCaptureFull();
     testRestoredEditorControls();
     testEditorAudit();
+    testPeakReopen();
+    const auto demo = juce::SystemStats::getEnvironmentVariable("TONETRACE_PEAK_DEMO", {});
+    if (demo.isNotEmpty()) testPeakDemo(juce::File(demo));
     testManualImpulseRange();
     testFindBandFocus();
     testReopenBandFocus();

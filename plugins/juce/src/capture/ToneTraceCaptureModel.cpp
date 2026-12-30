@@ -17,6 +17,8 @@ const char* statusText(Status status) noexcept
         case Status::Frozen: return "Frozen correction";
         case Status::ResetArmed: return "Reset armed; confirm or cancel";
         case Status::CaptureFull: return "Capture full; continue workflow";
+        case Status::ChannelLayoutChanged: return "Channel count changed. Restart capture";
+        case Status::NonFiniteInput: return "Non-finite audio. Restart capture";
         case Status::InvalidCapture: return "Invalid or contaminated capture";
         case Status::AnalysisFailed: return "Analysis failed; previous profile preserved";
         case Status::RendererBusy: return "Correction update still completing";
@@ -158,6 +160,7 @@ void CaptureBuffer::reset() noexcept
     frames = 0;
     channelCount = 0;
     overflowed = false;
+    layoutChanged = false;
     diagnostics = {};
     receivedFrames = 0;
     validFrames = 0;
@@ -194,17 +197,18 @@ void CaptureBuffer::append(const float* const* input,
     // make the confidence level chatter, retriggering short notification
     // sweeps while the host keeps streaming. Capture full is a terminal state
     // until reset()/prepare() provides a fresh window.
-    if (overflowed) return;
+    if (overflowed || failed() || count == 0) return;
     inputChannels = std::min<std::size_t>(2, inputChannels);
     if (channelCount == 0) channelCount = inputChannels;
     if (channelCount != inputChannels)
     {
-        diagnostics.nonFiniteSamples = 1;
+        layoutChanged = true;
         return;
     }
 
     diagnostics.observe(input, inputChannels, count);
     receivedFrames += count;
+    if (failed()) return;
 
     constexpr std::array<double, 6> monitorCutoffs{
         100.0, 300.0, 1000.0, 3000.0, 8000.0, 16000.0};
@@ -264,11 +268,7 @@ void CaptureBuffer::append(const float* const* input,
         smoothedPower += (power - smoothedPower) * monitorPowerAlpha;
         if (smoothedPower <= monitorGatePower) continue;
 
-        if (frames >= monitorMaximumFrames)
-        {
-            overflowed = true;
-            continue;
-        }
+        if (frames >= monitorMaximumFrames) break;
 
         for (std::size_t channel = 0; channel < inputChannels; ++channel)
         {
@@ -316,6 +316,7 @@ void CaptureBuffer::append(const float* const* input,
         }
     }
 
+    overflowed = frames >= monitorMaximumFrames;
     confidenceLevel = calculateConfidence(mode, sampleRate);
 }
 
@@ -326,12 +327,14 @@ double CaptureBuffer::validSeconds(int sampleRate) const noexcept
 
 bool CaptureBuffer::readyForSave(int sampleRate) const noexcept
 {
-    return validSeconds(sampleRate) >= 0.35 && updateCounter >= 3;
+    return !failed() && validSeconds(sampleRate) >= 0.35 && updateCounter >= 3;
 }
 
 CaptureDiagnostics CaptureBuffer::profileDiagnostics() const noexcept
 {
+    // Received diagnostics include rejected blocks. Only finite frames enter a profile.
     auto result = diagnostics;
+    result.nonFiniteSamples = 0;
     result.sampleCount = acceptedSampleCount;
     result.clippedSamples = acceptedClippedSamples;
     return result;
@@ -342,7 +345,7 @@ int CaptureBuffer::calculateConfidence(MatchMode mode, int sampleRate) const noe
     const double validTime = validSeconds(sampleRate);
     double lowTime = 1.8;
     double mediumTime = 7.0;
-    double highTime = 16.0;
+    const double highTime = highConfidenceSeconds(mode);
     double lowStability = 0.100;
     double mediumStability = 0.035;
     double highStability = 0.016;
@@ -351,7 +354,6 @@ int CaptureBuffer::calculateConfidence(MatchMode mode, int sampleRate) const noe
     {
         lowTime = 2.5;
         mediumTime = 8.0;
-        highTime = 18.0;
         lowStability = 0.080;
         mediumStability = 0.028;
         highStability = 0.012;
@@ -360,7 +362,6 @@ int CaptureBuffer::calculateConfidence(MatchMode mode, int sampleRate) const noe
     {
         lowTime = 1.5;
         mediumTime = 5.0;
-        highTime = 12.0;
         lowStability = 0.120;
         mediumStability = 0.050;
         highStability = 0.025;
@@ -369,7 +370,6 @@ int CaptureBuffer::calculateConfidence(MatchMode mode, int sampleRate) const noe
     {
         lowTime = 1.8;
         mediumTime = 6.0;
-        highTime = 14.0;
         lowStability = 0.100;
         mediumStability = 0.040;
         highStability = 0.020;

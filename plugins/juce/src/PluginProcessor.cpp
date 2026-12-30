@@ -1,17 +1,26 @@
 #include "PluginProcessor.h"
+#include "correction/ToneTraceManualBands.h"
 #include "PluginEditor.h"
+#include "ui/ToneTraceBandPageLayout.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cerrno>
-#include <cstdlib>
+#include <limits>
+#include <locale>
 #include <stdexcept>
 #include <thread>
 #include <sstream>
 
 namespace
 {
+// At a grid point use the stored trim directly. Converting the frequency
+// back through log10 can interpolate a tiny fraction of the adjacent trim.
+double faderTotalDb(const tonetrace::CorrectionBreakdown& at, double trim)
+{
+    return at.inRange ? at.automaticDb + trim : 0.0;
+}
+
 // Control-thread readers hold captureControlMutex_ to exclude storage changes.
 // The pin additionally defers audio-thread resets; appends beyond a published
 // prefix remain allowed, so report generation never drops captured blocks.
@@ -38,13 +47,6 @@ private:
 constexpr std::size_t kMaximumPersistedCapturePoints = 100000;
 constexpr int kMaximumPersistedBands = 120;
 
-const tonetrace::product::ReleasedParameterSpec& released(unsigned int id)
-{
-    const auto* spec = tonetrace::product::findReleasedParameterById(id);
-    jassert(spec != nullptr);
-    return *spec;
-}
-
 juce::String formatCompact(double value, int decimals, const char* unit)
 {
     auto text = juce::String(value, decimals);
@@ -56,13 +58,15 @@ juce::String formatCompact(double value, int decimals, const char* unit)
 
 juce::String serializeManualGains(const std::vector<double>& gains)
 {
-    juce::String text;
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text.precision(std::numeric_limits<double>::max_digits10);
     for (std::size_t i = 0; i < gains.size(); ++i)
     {
         if (i != 0) text << ";";
-        text << juce::String(gains[i], 12);
+        text << gains[i];
     }
-    return text;
+    return juce::String(text.str());
 }
 
 bool parseManualGains(const juce::String& text, std::vector<double>& gains)
@@ -76,11 +80,10 @@ bool parseManualGains(const juce::String& text, std::vector<double>& gains)
     {
         const auto trimmed = token.trim();
         if (trimmed.isEmpty()) return false;
-        const auto ascii = trimmed.toRawUTF8();
-        char* end = nullptr;
-        errno = 0;
-        const double value = std::strtod(ascii, &end);
-        if (end == ascii || end == nullptr || *end != '\0' || errno == ERANGE
+        std::istringstream input(trimmed.toStdString());
+        input.imbue(std::locale::classic());
+        double value = 0;
+        if (!(input >> value) || !input.eof()
             || !std::isfinite(value) || value < -120.0 || value > 120.0)
             return false;
         gains.push_back(value);
@@ -147,6 +150,134 @@ bool correctionMatches(const tonetrace::jucebridge::CorrectionSettings& requeste
 }
 } // namespace
 
+juce::String ToneTraceBandDisplayState::frequencyText(std::size_t i) const
+{
+    const auto count = frequenciesHz.size();
+    const double frequencyHz = frequenciesHz[i];
+    const auto concise = [](double hz) { return hz >= 1000.0
+        ? juce::String(hz / 1000.0, hz < 10000.0 ? 2 : 1) + " kHz"
+        : juce::String(hz, hz < 100.0 ? 1 : 0) + " Hz"; };
+    auto frequencyText = concise(frequencyHz);
+    if ((i > 0 && concise(frequenciesHz[i - 1]) == frequencyText)
+        || (i + 1 < count && concise(frequenciesHz[i + 1]) == frequencyText))
+    {
+        for (int precision = 0; precision <= 6; ++precision)
+        {
+            frequencyText = juce::String(frequencyHz, precision) + " Hz";
+            if ((i == 0 || juce::String(frequenciesHz[i - 1], precision) + " Hz" != frequencyText)
+                && (i + 1 == count || juce::String(frequenciesHz[i + 1], precision) + " Hz" != frequencyText)) break;
+        }
+    }
+    return frequencyText;
+}
+
+// Stable slots avoid rebuilding the host's parameter tree during playback.
+// The wrappers hide unused slots. Only the control thread edits the EQ grid.
+class ToneTraceProcessor::BandParameter final : public juce::RangedAudioParameter
+{
+public:
+    BandParameter(ToneTraceProcessor& owner, int number)
+        : RangedAudioParameter(juce::ParameterID { "bandGain" + juce::String(number), 1 },
+                               "Band " + juce::String(number),
+                               juce::AudioProcessorParameterWithIDAttributes().withLabel("dB")),
+          processor(owner), ordinal(number) {}
+
+    const juce::NormalisableRange<float>& getNormalisableRange() const override { return range; }
+    float getDefaultValue() const override { return 0.5f; }
+    bool isAutomatable() const override { return ordinal <= processor.bandCount(); }
+    juce::String getName(int length) const override
+    {
+        const auto prefix = "Band " + juce::String(ordinal);
+        if (length <= 8) return prefix.substring(0, length);
+        const juce::SpinLock::ScopedLockType lock(nameLock);
+        return (frequency.isEmpty() ? prefix : prefix + ", " + frequency).substring(0, length);
+    }
+    bool setFrequency(const juce::String& text)
+    {
+        const juce::SpinLock::ScopedLockType lock(nameLock);
+        if (frequency == text) return false;
+        frequency = text;
+        return true;
+    }
+    float getValue() const override
+    {
+        const auto request = pending.load();
+        return request && int(request >> 20) == processor.bandCount() ? convertTo0to1(decode(request)) : value.load();
+    }
+    void setValue(float normalized) override
+    {
+        const int count = processor.bandCount();
+        if (ordinal > count || !std::isfinite(normalized) || processor.stateRestoreBusy_.load()) return;
+        const auto db = convertFrom0to1(std::clamp(normalized, 0.f, 1.f));
+        const auto step = static_cast<unsigned>(std::lround(db * 1000) + 240000);
+        pending.store((static_cast<unsigned>(count) << 20) | step);
+        processor.bandWritesPending_.store(true);
+    }
+    juce::String getText(float normalized, int) const override
+    {
+        return formatCompact(std::round(convertFrom0to1(normalized) * 1000.0) / 1000.0, 3, nullptr);
+    }
+    float getValueForText(const juce::String& text) const override
+    {
+        auto number = text.trim();
+        if (number.endsWithIgnoreCase("dB")) number = number.dropLastCharacters(2).trimEnd();
+        const auto* start = number.toRawUTF8();
+        char* end = nullptr;
+        const auto parsed = std::strtof(start, &end);
+        return end != start && *end == 0 && std::isfinite(parsed) && parsed >= range.start && parsed <= range.end
+            ? convertTo0to1(parsed) : getValue();
+    }
+    std::optional<double> take(int count)
+    {
+        const auto request = pending.exchange(0);
+        if (!request || int(request >> 20) != count) return {};
+        return decode(request);
+    }
+    bool publish(double db, bool gesture)
+    {
+        const float next = convertTo0to1(static_cast<float>(db));
+        if (!gesture) return value.exchange(next) != next;
+        beginChangeGesture();
+        value.store(next);
+        sendValueChangedMessageToListeners(next);
+        endChangeGesture();
+        return true;
+    }
+private:
+    static float decode(unsigned request) { return (int(request & 0xfffff) - 240000) / 1000.f; }
+    ToneTraceProcessor& processor;
+    const int ordinal;
+    // Automatic correction (including sharpness) plus up to 120 dB of trim.
+    const juce::NormalisableRange<float> range { -240.f, 240.f, 0.001f };
+    std::atomic<float> value { 0.5f };
+    std::atomic<unsigned> pending { 0 };
+    mutable juce::SpinLock nameLock;
+    juce::String frequency;
+};
+
+juce::String toneTraceGroupName(const juce::AudioProcessorParameterGroup& group)
+{
+    if (!group.getID().startsWith("bands")) return group.getName();
+    const auto slots = group.getParameters(false);
+    const int count = static_cast<int>(std::count_if(slots.begin(), slots.end(),
+        [](auto* slot) { return slot->isAutomatable(); }));
+    if (count == 0 || count == slots.size()) return group.getName();
+    const int first = group.getID().getTrailingIntValue();
+    return "Bands " + juce::String(first) + "-" + juce::String(first + count - 1);
+}
+
+// Float division at the high end of a 30 kHz range can advance the value
+// by a millihertz every time JUCE snaps it. Round on a double precision grid.
+static juce::NormalisableRange<float> frequencyParameterRange(float low, float high)
+{
+    juce::NormalisableRange<float> range(low, high,
+        [](float a, float b, float x) { return float(a + double(x) * (b - a)); },
+        [](float a, float b, float x) { return float((double(x) - a) / (b - a)); },
+        [](float a, float b, float x) { return float(std::round(1000.0 * std::clamp(x, a, b)) / 1000.0); });
+    range.interval = 0.001f;
+    return range;
+}
+
 ToneTraceProcessor::ToneTraceProcessor()
     : AudioProcessor(BusesProperties()
                          .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -154,6 +285,8 @@ ToneTraceProcessor::ToneTraceProcessor()
 {
     using namespace tonetrace::product;
 
+    std::array<std::unique_ptr<juce::AudioParameterFloat>, kImplementedContinuousControls.size()> continuous;
+    std::array<std::unique_ptr<juce::AudioParameterBool>, kImplementedToggleControls.size()> toggles;
     stateParameters_.reserve(kImplementedContinuousControls.size() + kImplementedToggleControls.size() + 1);
 
     for (std::size_t index = 0; index < kImplementedContinuousControls.size(); ++index)
@@ -177,128 +310,77 @@ ToneTraceProcessor::ToneTraceProcessor()
                     : static_cast<float>(control->parameter->defaultValue);
             });
 
-        auto* parameter = new juce::AudioParameterFloat(
+        const auto low = static_cast<float>(parameterSpec->minimum);
+        const auto high = static_cast<float>(parameterSpec->maximum);
+        const auto range = index == kCorrectionRangeLowIndex || index == kCorrectionRangeHighIndex
+            ? frequencyParameterRange(low, high)
+            : juce::NormalisableRange<float>(low, high, static_cast<float>(control->publicResolution));
+        continuous[index] = std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID { parameterSpec->key, 1 },
             parameterSpec->name,
-            juce::NormalisableRange<float> {
-                static_cast<float>(parameterSpec->minimum),
-                static_cast<float>(parameterSpec->maximum),
-                static_cast<float>(control->publicResolution) },
+            range,
             static_cast<float>(parameterSpec->defaultValue),
             attributes);
 
-        addParameter(parameter);
-        continuousParameters_[index] = parameter;
-        stateParameters_.push_back({ juce::Identifier(parameterSpec->key), parameter });
+        continuousParameters_[index] = continuous[index].get();
+        stateParameters_.push_back({ juce::Identifier(parameterSpec->key), continuous[index].get() });
     }
 
     juce::StringArray matchModeChoices;
     for (const auto* choice : kImplementedMatchMode.choices)
         matchModeChoices.add(choice);
 
-    matchMode_ = new juce::AudioParameterChoice(
+    matchMode_ = std::make_unique<juce::AudioParameterChoice>(
         juce::ParameterID { kImplementedMatchMode.parameter->key, 1 },
         kImplementedMatchMode.parameter->name,
         matchModeChoices,
         kImplementedMatchMode.defaultIndex,
         juce::AudioParameterChoiceAttributes {}.withAutomatable(supportsHostAutomation(*kImplementedMatchMode.parameter)));
-    addParameter(matchMode_);
-    stateParameters_.push_back({ juce::Identifier(kImplementedMatchMode.parameter->key), matchMode_ });
+    stateParameters_.push_back({ juce::Identifier(kImplementedMatchMode.parameter->key), matchMode_.get() });
 
-    const auto addToggle = [this](std::size_t index)
+    const auto addToggle = [this, &toggles](std::size_t index)
     {
         const auto* spec = kImplementedToggleControls[index];
-        auto* parameter = new juce::AudioParameterBool(
+        toggles[index] = std::make_unique<juce::AudioParameterBool>(
             juce::ParameterID { spec->key, 1 },
             spec->name,
             spec->defaultValue >= 0.5,
             juce::AudioParameterBoolAttributes {}.withAutomatable(supportsHostAutomation(*spec)));
-        addParameter(parameter);
-        toggleParameters_[index] = parameter;
-        stateParameters_.push_back({ juce::Identifier(spec->key), parameter });
+        toggleParameters_[index] = toggles[index].get();
+        stateParameters_.push_back({ juce::Identifier(spec->key), toggles[index].get() });
     };
-    for (std::size_t index = 0; index < kGuardEnabledIndex; ++index)
-        addToggle(index);
+    for (std::size_t i = 0; i < toggleParameters_.size(); ++i) addToggle(i);
 
-    const auto& workflowSpec = released(100);
-    auto workflowAttributes = juce::AudioParameterFloatAttributes()
-        .withAutomatable(supportsHostAutomation(workflowSpec))
-        .withStringFromValueFunction([](float value, int)
-        {
-            const auto step = std::clamp(static_cast<int>(std::lround(value)), 0, 7);
-            return juce::String::fromUTF8(tonetrace::capture::workflowText(step));
-        })
-        .withValueFromStringFunction([](const juce::String& text)
-        {
-            for (int step = 0; step <= 7; ++step)
-                if (text.equalsIgnoreCase(tonetrace::capture::workflowText(step)))
-                    return static_cast<float>(step);
-            return static_cast<float>(text.getDoubleValue());
-        });
-    workflowStep_ = new juce::AudioParameterFloat(
-        juce::ParameterID { workflowSpec.key, 1 }, workflowSpec.name,
-        juce::NormalisableRange<float> { 0.0F, 7.0F, 0.001F }, 0.0F,
-        workflowAttributes);
-    addParameter(workflowStep_);
-
-    const auto makeTelemetry = [this](const tonetrace::product::ReleasedParameterSpec& spec,
-                                      float interval,
-                                      auto stringFromValue)
+    using Group = juce::AudioProcessorParameterGroup;
+    auto correction = std::make_unique<Group>("correction", "Correction", " / ");
+    for (std::size_t i = 0; i < kConfidenceToneVolumeIndex; ++i)
     {
-        auto attributes = juce::AudioParameterFloatAttributes()
-            .withLabel(spec.unit)
-            .withAutomatable(false)
-            .withStringFromValueFunction(stringFromValue)
-            .withValueFromStringFunction([&spec, stringFromValue](const juce::String& text)
-            {
-                if (spec.stepped || spec.releasedNumericId == 200)
-                {
-                    const int steps = spec.releasedNumericId == 200 ? 3 : static_cast<int>(spec.maximum);
-                    for (int i = 0; i <= steps; ++i)
-                    {
-                        const float value = spec.releasedNumericId == 200 ? static_cast<float>(i) / 3.0F : static_cast<float>(i);
-                        if (text.equalsIgnoreCase(stringFromValue(value, 0))) return value;
-                    }
-                }
-                return text.getFloatValue();
-            });
-        auto* parameter = new juce::AudioParameterFloat(
-            juce::ParameterID { spec.key, 1 }, spec.name,
-            juce::NormalisableRange<float> {
-                static_cast<float>(spec.minimum),
-                static_cast<float>(spec.maximum), interval },
-            static_cast<float>(spec.defaultValue), attributes);
-        addParameter(parameter);
-        return parameter;
-    };
-
-    statusParameter_ = makeTelemetry(released(230), 1.0F,
-        [](float value, int)
+        correction->addChild(std::move(continuous[i]));
+        if (i == kMaximumCorrectionIndex)
+            correction->addChild(std::move(toggles[kFullCorrectionRangeIndex]));
+        if (i == kCorrectionGainIndex)
+            correction->addChild(std::move(toggles[kGuardEnabledIndex]));
+    }
+    correction->addChild(std::move(toggles[kBypassIndex]));
+    addParameterGroup(std::move(correction));
+    constexpr int size = tonetrace::ui::bandsPerPage;
+    for (int first = 0; first < int(bandParameters_.size()); first += size)
+    {
+        auto page = std::make_unique<Group>("bands" + juce::String(first + 1),
+            "Bands " + juce::String(first + 1) + "-" + juce::String(first + size), " / ");
+        for (int i = first; i < first + size; ++i)
         {
-            const auto status = static_cast<tonetrace::capture::Status>(
-                std::clamp(static_cast<int>(std::lround(value)), 0, 30));
-            return juce::String::fromUTF8(tonetrace::capture::statusText(status));
-        });
-    lastCommandParameter_ = makeTelemetry(released(195), 1.0F,
-        [](float value, int)
-        {
-            const auto step = std::clamp(static_cast<int>(std::lround(value)), 0, 7);
-            return juce::String::fromUTF8(tonetrace::capture::workflowText(step));
-        });
-    confidenceParameter_ = makeTelemetry(released(200), 0.0F,
-        [this](float value, int)
-        {
-            const auto level = std::clamp(static_cast<int>(std::lround(value * 3.0F)), 0, 3);
-            return juce::String::fromUTF8(tonetrace::capture::confidenceText(
-                level, captureSeconds_.load(std::memory_order_acquire) > 0.0));
-        });
-    curveDriftParameter_ = makeTelemetry(released(210), 0.001F,
-        [](float value, int) { return formatCompact(value, 3, "dB"); });
-    captureTimeParameter_ = makeTelemetry(released(220), 0.001F,
-        [](float value, int) { return formatCompact(value, 3, "s accepted audio"); });
-
-    // Preserve all 19 existing host indices, including workflow and telemetry.
-    addToggle(kGuardEnabledIndex);
+            auto band = std::make_unique<BandParameter>(*this, i + 1);
+            bandParameters_[i] = band.get();
+            page->addChild(std::move(band));
+        }
+        addParameterGroup(std::move(page));
+    }
+    auto options = std::make_unique<Group>("options", "Options", " / ");
+    options->addChild(std::move(toggles[kToneNotificationsIndex]));
+    options->addChild(std::move(continuous[kConfidenceToneVolumeIndex]));
+    addParameterGroup(std::move(options));
+    publishBandValues();
     activeCaptureMode_.store(matchModeIndex(), std::memory_order_release);
     lockedMatchModeIndex_.store(matchModeIndex(), std::memory_order_release);
     synchronizeObservedControlState();
@@ -316,8 +398,11 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     hostProcessingActive_.store(false, std::memory_order_release);
 
+    peakTap_.interrupt();
+    bandDisplayDirty_.store(true);
     const auto requestedRate = static_cast<int>(std::lround(sampleRate));
     const auto currentPhase = phase_.load(std::memory_order_acquire);
+    const bool retained = retainedReference_.load();
     const bool liveCapture = tonetrace::capture::isLiveCapturePhase(currentPhase);
     bool mustResetLiveCapture = false;
 
@@ -328,7 +413,8 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         const std::lock_guard<std::mutex> lock(captureControlMutex_);
         const int previousRate = captureSampleRate_.load(std::memory_order_acquire);
         const bool preserveLiveCapture = tonetrace::capture::shouldPreserveCaptureAcrossReprepare(
-            currentPhase, previousRate, requestedRate,
+            retained ? tonetrace::capture::WorkflowPhase::CapturingReference : currentPhase,
+            previousRate, requestedRate,
             referenceCapture_.capacityFrames > 0 && targetCapture_.capacityFrames > 0);
 
         captureSampleRate_.store(requestedRate, std::memory_order_release);
@@ -346,6 +432,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
             referenceCapture_.release();
             targetCapture_.release();
             mustResetLiveCapture = liveCapture;
+            if (retainedReference_.exchange(false)) referenceReady_.store(false);
         }
 
         captureCapacityFrames_.store(
@@ -431,18 +518,20 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 void ToneTraceProcessor::setNonRealtime(bool offline) noexcept
 {
     juce::AudioProcessor::setNonRealtime(offline);
-    if (offlineRendering_.load() != offline) resetSoloFilter_.store(true);
-    offlineRendering_.store(offline, std::memory_order_release);
+    // VST3 can repeat this call on every process block.
+    if (offlineRendering_.exchange(offline, std::memory_order_acq_rel) == offline) return;
+    resetSoloFilter_.store(true, std::memory_order_release);
+    if (!offline) bumpReportRevision();
     if (offline)
     {
-        pendingWarningTone_.store(false, std::memory_order_release);
-        pendingNavigationTone_.store(false, std::memory_order_release);
-        stoppedTransportTone_.cancel();
+        peakTap_.interrupt();
+        cancelActiveTones();
     }
 }
 
 void ToneTraceProcessor::releaseResources()
 {
+    peakTap_.interrupt();
     reset();
     stoppedTransportTone_.cancel();
     // Intentionally keep referenceCapture_ / targetCapture_. REAPER and other
@@ -491,14 +580,19 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         activeToneIsNavigation_ = false;
     }
 
-    // Reports read a completed immutable prefix while this writer appends beyond
-    // it. Only a reset must wait for readers; ordinary capture never does.
-    captureWriterCount_.fetch_add(1, std::memory_order_seq_cst);
-    if (captureReaderCount_.load(std::memory_order_seq_cst) == 0)
-        executePendingAudioCommand();
-    if (pendingAudioCommand_.load(std::memory_order_acquire) == 0)
-        captureInputSlice(buffer);
-    captureWriterCount_.fetch_sub(1, std::memory_order_seq_cst);
+    // Rendering must not advance a live capture or consume its pending reset.
+    const bool live = !offlineRendering_.load(std::memory_order_acquire);
+    if (live)
+    {
+        peakTap_.push(buffer);
+        // Readers use an immutable prefix. Only resets must wait for readers.
+        captureWriterCount_.fetch_add(1, std::memory_order_seq_cst);
+        if (captureReaderCount_.load(std::memory_order_seq_cst) == 0)
+            executePendingAudioCommand();
+        if (pendingAudioCommand_.load(std::memory_order_acquire) == 0)
+            captureInputSlice(buffer);
+        captureWriterCount_.fetch_sub(1, std::memory_order_seq_cst);
+    }
 
     const auto channels = static_cast<std::size_t>(std::min(2, buffer.getNumChannels()));
     if (channels == 0) return;
@@ -536,10 +630,8 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         correctionController_.process(inputs, outputs, channels,
                                       static_cast<std::size_t>(count));
 
-        // Correction Gain keeps the already human-passed Candidate C / Foundation
-        // 01a ownership path: one separate 20 ms output-trim stage downstream of
-        // the learned tonal correction. Advance the smoother once per frame so
-        // every channel receives the same gain while chunking remains transparent.
+        // Apply the 20 ms output trim after correction. Advance once per frame
+        // to keep channels aligned regardless of processing block size.
         for (int sample = 0; sample < count; ++sample)
         {
             const float gain = gainSmoother_.getNextValue();
@@ -549,7 +641,7 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         soloMonitor_.process(outputs, channels, count, soloRange_.load(), captureSampleRate_.load());
 
-        renderGeneratedTone(outputs, channels, static_cast<std::size_t>(count));
+        if (live) renderGeneratedTone(outputs, channels, static_cast<std::size_t>(count));
 
         // The wet signal remains audible during the bypass fade. Limit it
         // before mixing, leaving the original dry signal untouched.
@@ -621,7 +713,7 @@ void ToneTraceProcessor::requestNavigationSweep(double fromHz, double toHz, int 
 
 void ToneTraceProcessor::requestWarningTone() noexcept
 {
-    pendingWarningTone_.store(true, std::memory_order_release);
+    if (statusTonesAllowed()) pendingWarningTone_.store(true, std::memory_order_release);
 }
 
 void ToneTraceProcessor::cancelActiveTones() noexcept
@@ -743,16 +835,34 @@ void ToneTraceProcessor::captureInputSlice(juce::AudioBuffer<float>& buffer) noe
 
     const auto mode = static_cast<tonetrace::capture::MatchMode>(
         activeCaptureMode_.load(std::memory_order_acquire));
+    const bool wasFull = destination->overflowed;
     const int oldConfidenceLevel = destination->confidenceLevel;
     destination->append(input, channels, static_cast<std::size_t>(buffer.getNumSamples()),
                         sampleRate, mode);
+    if (destination->failed())
+    {
+        if (destination == &referenceCapture_)
+        {
+            referenceReady_.store(false, std::memory_order_release);
+            referencePublishedPrefix_.store(0, std::memory_order_release);
+        }
+        else
+            targetCorrectable_.store(false, std::memory_order_release);
+        setStatus(destination->failureStatus());
+        return;
+    }
     if (destination == &referenceCapture_)
         referencePublishedPrefix_.store((static_cast<std::uint64_t>(destination->frames) << 2)
             | destination->channelCount, std::memory_order_release);
 
     const auto seconds = destination->validSeconds(sampleRate);
     const auto confidenceLevel = destination->confidenceLevel;
-    if (confidenceLevel != oldConfidenceLevel)
+    if (!wasFull && destination->overflowed && statusTonesAllowed())
+    {
+        activeToneIsNavigation_ = false;
+        generatedTone_.startCaptureFull(sampleRate);
+    }
+    else if (confidenceLevel != oldConfidenceLevel)
         startConfidenceTone(oldConfidenceLevel, confidenceLevel);
     captureSeconds_.store(seconds, std::memory_order_release);
     confidence_.store(static_cast<double>(confidenceLevel) / 3.0, std::memory_order_release);
@@ -842,11 +952,6 @@ int ToneTraceProcessor::matchModeIndex() const noexcept
     return matchMode_->getIndex();
 }
 
-void ToneTraceProcessor::beginMatchModeGesture()
-{
-    matchMode_->beginChangeGesture();
-}
-
 void ToneTraceProcessor::setMatchModeFromUi(int index)
 {
     if (captureActive())
@@ -858,44 +963,19 @@ void ToneTraceProcessor::setMatchModeFromUi(int index)
 
     const auto bounded = std::clamp(index, 0,
         static_cast<int>(tonetrace::product::kImplementedMatchMode.choices.size()) - 1);
+    if (bounded == matchModeIndex()) return;
     matchMode_->setValueNotifyingHost(matchMode_->convertTo0to1(static_cast<float>(bounded)));
     lockedMatchModeIndex_.store(bounded, std::memory_order_release);
-
-}
-
-void ToneTraceProcessor::endMatchModeGesture()
-{
-    matchMode_->endChangeGesture();
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
 }
 
 void ToneTraceProcessor::setWorkflowFromUi(int step)
 {
-    const auto bounded = std::clamp(step, 0, 7);
-    workflowStep_->beginChangeGesture();
-    workflowStep_->setValueNotifyingHost(
-        workflowStep_->convertTo0to1(static_cast<float>(bounded)));
-    workflowStep_->endChangeGesture();
-
-    const int previous = lastWorkflowStep_.load(std::memory_order_acquire);
-    const int decoded = tonetrace::capture::workflowStepFromHostValue(
-        static_cast<double>(workflowStep_->get()), previous);
-    if (decoded == previous)
-    {
-        // An explicit UI press is a command even when the visible step has not
-        // changed: "Learn Reference" restarts the Reference capture, and
-        // "Learn Target" restarts the Target capture. Correct/Freeze have no
-        // meaningful same-step restart, and host automation keeps using
-        // consumeWorkflowParameterChange so a stationary parameter is not
-        // replayed on every timer tick.
-        if (bounded == 1 || bounded == 2)
-        {
-            setWorkflowStepFromEngine(bounded);
-            handleWorkflowCommand(bounded);
-        }
-        return;
-    }
-
-    consumeWorkflowParameterChange();
+    if (step < 1 || step > 7) return;
+    // Learn commands deliberately restart a capture, even on the same step.
+    if (step == workflowStep() && step != 1 && step != 2) return;
+    setWorkflowStepFromEngine(step);
+    handleWorkflowCommand(step);
 }
 
 int ToneTraceProcessor::workflowStep() const noexcept
@@ -935,6 +1015,33 @@ bool ToneTraceProcessor::captureActive() const noexcept
         || current == tonetrace::capture::WorkflowPhase::CapturingTarget;
 }
 
+bool ToneTraceProcessor::cancelCapture()
+{
+    using Phase = tonetrace::capture::WorkflowPhase;
+    using Status = tonetrace::capture::Status;
+    if (!captureActive() || analysisBusy() || stateRestoreBusy_.load() || offlineRendering_.load()) return false;
+    const auto previous = phaseBeforeCapture_.load();
+    const bool keepReference = phase_.exchange(previous) == Phase::CapturingTarget;
+    // Stop new writes before draining the last block. Never wait on the audio thread.
+    {
+        CaptureReadGuard guard(captureReaderCount_, captureWriterCount_);
+        pendingAudioCommand_.store(0);
+        retainedReference_.store(keepReference && referencePublishedPrefix_.load() != 0);
+        if (!keepReference) referencePublishedPrefix_.store(0);
+        referenceReady_.store(keepReference);
+        targetCorrectable_.store(false);
+        setupLockedNotice_.store(false);
+        captureBlocked_.store(false);
+        lastCommand_.store(0);
+        resetPublishedCaptureStateForCommand(previous, previous == Phase::Frozen ? Status::Frozen
+            : previous == Phase::Preview ? Status::Preview : Status::Ready);
+    }
+    cancelActiveTones();
+    setWorkflowStepFromEngine(previous == Phase::Frozen ? 4 : previous == Phase::Preview ? 3 : 0);
+    bumpReportRevision();
+    return true;
+}
+
 juce::String ToneTraceProcessor::correctionNotice() const
 {
     const auto current = currentObservedCorrectionSettings();
@@ -950,22 +1057,37 @@ juce::String ToneTraceProcessor::correctionNotice() const
     return {};
 }
 
-juce::String ToneTraceProcessor::statusSummary() const
+juce::String ToneTraceProcessor::statusSummary(bool searching) const
 {
     const auto currentStatus = static_cast<tonetrace::capture::Status>(statusCode());
     const auto seconds = captureSeconds();
     const auto level = std::clamp(static_cast<int>(std::lround(captureConfidence() * 3.0)), 0, 3);
 
     juce::String summary;
-    summary << "Status: " << tonetrace::capture::statusText(currentStatus) << ".\n";
-    summary << "Last action: " << tonetrace::capture::workflowText(lastCommandCode()) << ".\n";
-    summary << "Capture time: " << formatCompact(seconds, 3, "seconds accepted audio") << ".\n";
-    summary << "Confidence: " << tonetrace::capture::confidenceText(level, seconds > 0.0) << ".\n";
-    summary << "Curve drift: " << formatCompact(curveDriftDb(), 3, "dB") << ".";
+    if (searching)
+        summary = "Finding peaks. A finishes. Escape cancels.";
+    else if (currentStatus == tonetrace::capture::Status::Ready && !profileActive() && !captureActive())
+        summary = "Graphic EQ ready.";
+    else
+    {
+        summary << "Status: " << tonetrace::capture::statusText(currentStatus) << ".";
+        if (lastCommandCode() != 0)
+            summary << "\nLast action: " << tonetrace::capture::workflowText(lastCommandCode()) << ".";
+        if (captureActive() || seconds > 0.0)
+            summary << "\nCapture time: " << formatCompact(seconds, 3, "seconds accepted audio") << ".";
+        if (seconds > 0.0 || level > 0)
+            summary << "\nConfidence: " << tonetrace::capture::confidenceText(level, seconds > 0.0) << ".";
+        if (seconds > 0.0)
+            summary << "\nCurve drift: " << formatCompact(curveDriftDb(), 3, "dB") << ".";
+    }
     const auto solo = soloSelection();
     if (solo.range.active())
-        summary << "\nSolo " << (solo.locked ? "locked" : "active") << ". Playback and rendering use "
+    {
+        const bool bypass = toggleValue(tonetrace::product::kBypassIndex);
+        summary << "\nSolo " << (solo.locked ? "locked" : "active")
+                << (bypass ? ". Bypassed. Restoring the effect will solo " : ". Playback and rendering use ")
                 << juce::String(solo.range.low, 1) << " to " << juce::String(solo.range.high, 1) << " Hz.";
+    }
     return summary;
 }
 
@@ -978,16 +1100,16 @@ std::unique_ptr<tonetrace::ProfileSnapshot> ToneTraceProcessor::profileSnapshotC
 tonetrace::IrRenderSettings ToneTraceProcessor::graphRenderSettings() const
 {
     tonetrace::IrRenderSettings render;
-    render.sampleRate = std::max(8000, correctionController_.sampleRate());
+    // Before activation there is no host Nyquist limit yet. An artificial
+    // 8 kHz rate would mask and discard valid writes above 3996 Hz.
+    const int rate = correctionController_.sampleRate();
+    render.sampleRate = rate > 0 ? rate : 48000;
     render.correctionStrength = continuousValue(tonetrace::product::kCorrectionStrengthIndex);
     render.correctionSharpness = continuousValue(tonetrace::product::kCorrectionSharpnessIndex);
     render.correctionGainDb = continuousValue(tonetrace::product::kCorrectionGainIndex);
     render.rangeLowHz = continuousValue(tonetrace::product::kCorrectionRangeLowIndex);
     render.rangeHighHz = continuousValue(tonetrace::product::kCorrectionRangeHighIndex);
-    {
-        const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        render.manualGains = manualGains_;
-    }
+    render.manualGains = manualGainsCopy();
     return render;
 }
 
@@ -1001,7 +1123,7 @@ double ToneTraceProcessor::graphMaximumCorrectionDb() const noexcept
 std::vector<double> ToneTraceProcessor::manualGainsCopy() const
 {
     const std::lock_guard<std::mutex> lock(manualStateMutex_);
-    return manualGains_;
+    return tonetrace::jucebridge::projectBands(sourceBands_, static_cast<std::size_t>(bandCount()));
 }
 
 int ToneTraceProcessor::bandCount() const noexcept
@@ -1010,180 +1132,99 @@ int ToneTraceProcessor::bandCount() const noexcept
         continuousValue(tonetrace::product::kCorrectionResolutionIndex))), 1, 120);
 }
 
-static std::pair<double, double> toneTraceBandRange(const tonetrace::ProfileSnapshot* snapshot)
-{
-    double low = 20.0;
-    double high = 20000.0;
-    if (snapshot != nullptr)
-    {
-        low = std::max(snapshot->uncappedModel.analysisLowHz, 20.0);
-        high = std::min(snapshot->uncappedModel.analysisHighHz, 20000.0);
-    }
-    if (!std::isfinite(low) || !std::isfinite(high) || high <= low)
-        return { 20.0, 20000.0 };
-    return { low, high };
-}
-
-static double toneTraceBandFrequency(int count, std::size_t index,
-                                     const tonetrace::ProfileSnapshot* snapshot)
-{
-    if (count <= 0 || index >= static_cast<std::size_t>(count)) return 0.0;
-    const auto [low, high] = toneTraceBandRange(snapshot);
-    if (count <= 1) return std::sqrt(low * high);
-    const double fraction = static_cast<double>(index) / static_cast<double>(count - 1);
-    return low * std::pow(high / low, fraction);
-}
-
-static double toneTraceBandLimit(const tonetrace::ProfileSnapshot* snapshot)
-{
-    if (snapshot != nullptr
-        && std::isfinite(snapshot->matchSettings.maximumCorrectionDb)
-        && snapshot->matchSettings.maximumCorrectionDb > 0.0)
-        return std::clamp(snapshot->matchSettings.maximumCorrectionDb, 1.0, 60.0);
-    return 60.0;
-}
-
 std::pair<double, double> ToneTraceProcessor::bandFrequencyRangeHz() const
 {
     const auto snapshot = correctionController_.snapshotCopy();
-    return toneTraceBandRange(snapshot.get());
+    return tonetrace::jucebridge::bandRange(snapshot.get());
 }
 
 double ToneTraceProcessor::bandFrequencyHz(std::size_t index) const
 {
     const int count = bandCount();
     const auto snapshot = correctionController_.snapshotCopy();
-    return toneTraceBandFrequency(count, index, snapshot.get());
-}
-
-double ToneTraceProcessor::bandAutomaticDb(std::size_t index) const
-{
-    const int count = bandCount();
-    const auto snapshot = correctionController_.snapshotCopy();
-    if (snapshot == nullptr || index >= static_cast<std::size_t>(count)) return 0.0;
-    const double frequency = toneTraceBandFrequency(count, index, snapshot.get());
-    if (frequency < snapshot->renderSettings.rangeLowHz
-        || frequency > snapshot->renderSettings.rangeHighHz)
-        return 0.0;
-    return tonetrace::evaluateCorrectionAt(
-        snapshot->uncappedModel,
-        snapshot->matchSettings.maximumCorrectionDb,
-        snapshot->renderSettings,
-        frequency).automaticDb;
+    return tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), index, static_cast<std::size_t>(count));
 }
 
 double ToneTraceProcessor::bandValueDb(std::size_t index) const
 {
-    const int count = bandCount();
-    if (index >= static_cast<std::size_t>(count)) return 0.0;
     const auto snapshot = correctionController_.snapshotCopy();
-    const double frequency = toneTraceBandFrequency(count, index, snapshot.get());
-    if (frequency < continuousValue(tonetrace::product::kCorrectionRangeLowIndex)
-        || frequency > continuousValue(tonetrace::product::kCorrectionRangeHighIndex))
-        return 0.0;
-
-    double automatic = 0.0;
-    if (snapshot != nullptr
-        && frequency >= snapshot->renderSettings.rangeLowHz
-        && frequency <= snapshot->renderSettings.rangeHighHz)
-    {
-        automatic = tonetrace::evaluateCorrectionAt(
-            snapshot->uncappedModel,
-            snapshot->matchSettings.maximumCorrectionDb,
-            snapshot->renderSettings,
-            frequency).automaticDb;
-    }
-
-    const std::lock_guard<std::mutex> lock(manualStateMutex_);
-    if (index >= manualGains_.size()) return 0.0;
-    return std::clamp(automatic + manualGains_[index],
-                      -toneTraceBandLimit(snapshot.get()),
-                      toneTraceBandLimit(snapshot.get()));
-}
-
-double ToneTraceProcessor::bandLimitDb() const
-{
-    const auto snapshot = correctionController_.snapshotCopy();
-    return toneTraceBandLimit(snapshot.get());
+    const auto settings = graphRenderSettings();
+    if (index >= settings.manualGains.size()) return 0.0;
+    const auto hz = tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), index, settings.manualGains.size());
+    const auto at = tonetrace::jucebridge::bandCorrection(snapshot.get(), settings, graphMaximumCorrectionDb(), hz);
+    return faderTotalDb(at, settings.manualGains[index]);
 }
 
 ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
 {
     ToneTraceBandDisplayState state;
-    const int count = bandCount();
     const auto snapshot = correctionController_.snapshotCopy();
-    std::vector<double> manual;
+    const auto settings = graphRenderSettings();
+    const auto count = settings.manualGains.size();
+    static const auto flat = tonetrace::jucebridge::manualBase(1);
+    const auto& model = snapshot ? snapshot->uncappedModel : flat;
+    state.limitDb = snapshot ? graphMaximumCorrectionDb() : 60.0;
+    state.lowHz = std::max(settings.rangeLowHz, model.analysisLowHz);
+    state.highHz = std::min({ settings.rangeHighHz, model.analysisHighHz, settings.sampleRate * 0.4995 });
+    state.frequenciesHz.reserve(count);
+    state.automaticDb.reserve(count);
+    state.finalDb.reserve(count);
+    for (std::size_t i = 0; i < count; ++i)
     {
-        const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        manual = manualGains_;
-    }
-
-    state.limitDb = toneTraceBandLimit(snapshot.get());
-    state.frequenciesHz.resize(static_cast<std::size_t>(count));
-    state.automaticDb.resize(static_cast<std::size_t>(count));
-    state.finalDb.resize(static_cast<std::size_t>(count));
-
-    const double activeLow = continuousValue(tonetrace::product::kCorrectionRangeLowIndex);
-    const double activeHigh = continuousValue(tonetrace::product::kCorrectionRangeHighIndex);
-    for (int band = 0; band < count; ++band)
-    {
-        const auto index = static_cast<std::size_t>(band);
-        const double frequency = toneTraceBandFrequency(count, index, snapshot.get());
-        state.frequenciesHz[index] = frequency;
-
-        double automatic = 0.0;
-        if (snapshot != nullptr
-            && frequency >= snapshot->renderSettings.rangeLowHz
-            && frequency <= snapshot->renderSettings.rangeHighHz)
-        {
-            automatic = tonetrace::evaluateCorrectionAt(
-                snapshot->uncappedModel,
-                snapshot->matchSettings.maximumCorrectionDb,
-                snapshot->renderSettings,
-                frequency).automaticDb;
-        }
-        state.automaticDb[index] = automatic;
-
-        if (frequency < activeLow || frequency > activeHigh || index >= manual.size())
-            state.finalDb[index] = 0.0;
-        else
-            state.finalDb[index] = std::clamp(automatic + manual[index],
-                                               -state.limitDb, state.limitDb);
+        const double hz = tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), i, count);
+        const auto at = tonetrace::jucebridge::bandCorrection(snapshot.get(), settings, state.limitDb, hz);
+        state.frequenciesHz.push_back(hz);
+        state.automaticDb.push_back(at.automaticDb);
+        state.finalDb.push_back(faderTotalDb(at, settings.manualGains[i]));
     }
     return state;
 }
 
-void ToneTraceProcessor::setBandValueDb(std::size_t index, double finalDb)
+juce::Result ToneTraceProcessor::setBandValueDb(std::size_t index, double finalDb, int expectedResolution)
 {
-    if (analysisBusy_.load(std::memory_order_acquire)) return;
+    if (analysisBusy())
+        return juce::Result::fail("Analysis in progress. Try the band edit again when it finishes.");
     const int count = bandCount();
-    if (index >= static_cast<std::size_t>(count) || !std::isfinite(finalDb)) return;
-    const double automatic = bandAutomaticDb(index);
-    const double limit = bandLimitDb();
-    const double desired = std::clamp(finalDb, -limit, limit);
+    if (expectedResolution != 0 && expectedResolution != count)
+        return juce::Result::fail("Band resolution changed. Edit cancelled. Previous value kept.");
+    if (index >= static_cast<std::size_t>(count) || !std::isfinite(finalDb))
+        return juce::Result::fail("Invalid band or gain. Previous value kept.");
+
+    const auto bands = bandDisplayState();
+    if (bands.finalDb.size() != static_cast<std::size_t>(count))
+        return juce::Result::fail("Band resolution changed. Edit cancelled. Previous value kept.");
+    // Neutralizing a masked fader explicitly clears its stored trim.
+    const bool masked = bands.outsideRange(bands.frequenciesHz[index]);
+    if (masked && finalDb != 0.0)
+        return juce::Result::fail("Band outside the correction range. Previous value kept.");
+    const auto desired = bands.editRange(index).clipValue(finalDb);
+    const double trim = std::clamp(desired - bands.automaticDb[index], -120.0, 120.0);
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        if (manualGains_.size() != static_cast<std::size_t>(count))
-        {
-            const auto [low, high] = bandFrequencyRangeHz();
-            manualGains_ = tonetrace::resampleManualGains(
-                manualGains_, static_cast<std::size_t>(count), low, high);
-        }
-        manualGains_[index] = std::clamp(desired - automatic, -120.0, 120.0);
+        if (!masked && std::abs(desired - bands.finalDb[index]) < 2.0e-12) return juce::Result::ok();
+        if (masked && (sourceBands_.empty() || (sourceBands_.size() == bands.finalDb.size()
+                                              && sourceBands_[index] == 0.0))) return juce::Result::ok();
+        auto edited = sourceBands_;
+        tonetrace::jucebridge::editBand(edited, bands.finalDb.size(), index, trim);
+        if (edited == sourceBands_) return juce::Result::ok();
+        sourceBands_ = std::move(edited);
     }
+    bandParameters_[index]->take(0);
+    bandParameters_[index]->publish(desired, true);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+    return juce::Result::ok();
 }
 
-void ToneTraceProcessor::neutralizeBand(std::size_t index)
+juce::Result ToneTraceProcessor::neutralizeBand(std::size_t index)
 {
-    setBandValueDb(index, 0.0);
+    return setBandValueDb(index, 0.0);
 }
 
 // Menu state only. Do not copy spectra or analyse live audio just to open a menu.
 std::pair<bool, bool> ToneTraceProcessor::availableCaptures(const tonetrace::ProfileSnapshot* profile) const
 {
     const auto phase = phase_.load();
-    const bool live = referenceReady() && (phase == tonetrace::capture::WorkflowPhase::CapturingReference
+    const bool live = referenceReady() && (retainedReference_.load() || phase == tonetrace::capture::WorkflowPhase::CapturingReference
                                          || phase == tonetrace::capture::WorkflowPhase::CapturingTarget);
     const std::lock_guard<std::mutex> guard(manualStateMutex_);
     return { importedReference_ ? importedReference_->fftSize != 1
@@ -1204,7 +1245,7 @@ std::optional<tonetrace::SpectrumCapture> ToneTraceProcessor::exportableReferenc
     }
     const auto phase = phase_.load(std::memory_order_acquire);
     const bool liveReference = referenceReady_.load(std::memory_order_acquire)
-        && (phase == tonetrace::capture::WorkflowPhase::CapturingReference
+        && (retainedReference_.load() || phase == tonetrace::capture::WorkflowPhase::CapturingReference
             || phase == tonetrace::capture::WorkflowPhase::CapturingTarget);
     if (liveReference)
     {
@@ -1361,6 +1402,15 @@ std::optional<tonetrace::jucebridge::ModelFile> ToneTraceProcessor::exportableMo
     edits.rangeLowHz = render.rangeLowHz;
     edits.rangeHighHz = render.rangeHighHz;
     edits.manualGains = std::move(render.manualGains);
+    {
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        if (!sourceBands_.empty() && sourceBands_.size() != edits.manualGains.size())
+        {
+            if (!matchesProjection(sourceBands_, edits.manualGains))
+                return std::nullopt;
+            edits.sourceBands = sourceBands_;
+        }
+    }
     auto model = correction.learned ? std::move(correction.learned->uncappedModel)
                                     : manualBase(static_cast<int>(edits.manualGains.size()));
     return ModelFile { std::move(model), std::move(edits) };
@@ -1405,6 +1455,8 @@ ToneTraceTransferResult ToneTraceProcessor::importReference(const tonetrace::Spe
     captureBlocked_.store(false, std::memory_order_release);
     setupLockedNotice_.store(false, std::memory_order_release);
     pendingAudioCommand_.store(2, std::memory_order_release);
+    if (!captureActive()) phaseBeforeCapture_.store(phase_.load());
+    retainedReference_.store(false);
     phase_.store(tonetrace::capture::WorkflowPhase::CapturingTarget, std::memory_order_release);
     captureSeconds_.store(0.0, std::memory_order_release);
     confidence_.store(0.0, std::memory_order_release);
@@ -1438,7 +1490,7 @@ ToneTraceTransferResult ToneTraceProcessor::importTarget(const tonetrace::Spectr
     }
     const auto phase = phase_.load(std::memory_order_acquire);
     const bool hasLiveReference = referenceReady_.load(std::memory_order_acquire)
-        && (phase == tonetrace::capture::WorkflowPhase::CapturingReference
+        && (retainedReference_.load() || phase == tonetrace::capture::WorkflowPhase::CapturingReference
             || phase == tonetrace::capture::WorkflowPhase::CapturingTarget);
     if (!hasImportedReference && !hasLiveReference)
     {
@@ -1475,6 +1527,9 @@ ToneTraceTransferResult ToneTraceProcessor::importTarget(const tonetrace::Spectr
 void ToneTraceProcessor::applyModelControls(const tonetrace::CorrectionModel& model,
     const tonetrace::jucebridge::CorrectionEdits* edits)
 {
+    // Both import paths reach this point only after a successful commit.
+    // Discard edits queued for the previous model, even at the same resolution.
+    clearBandAutomation();
     if (!edits || !edits->manualOnly) setMatchModeFromUi(static_cast<int>(model.mode));
     setContinuousFromUi(tonetrace::product::kCorrectionResolutionIndex, model.resolution);
     setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, edits ? edits->rangeLowHz : model.analysisLowHz);
@@ -1498,6 +1553,10 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
         return { false, "Correction model resolution must be between 1 and 120 bands." };
     if (edits != nullptr && edits->manualGains.size() != static_cast<std::size_t>(model.resolution))
         return { false, "Correction model has edits for another number of bands." };
+    if (edits && !edits->sourceBands.empty()
+        && (edits->sourceBands.size() > kMaximumPersistedBands
+            || !tonetrace::jucebridge::matchesProjection(edits->sourceBands, edits->manualGains)))
+        return { false, "Original edits do not match the saved bands." };
     const int rate = correctionController_.sampleRate();
     if (rate <= 0) return { false, "Audio engine is not prepared." };
     if (edits && edits->manualOnly)
@@ -1520,7 +1579,7 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
         applyModelControls(model, edits);
         {
             const std::lock_guard<std::mutex> guard(manualStateMutex_);
-            manualGains_ = std::move(settings.manualGains);
+            sourceBands_ = edits->sourceBands.empty() ? edits->manualGains : edits->sourceBands;
             importedReference_.reset();
             importedTarget_.reset();
         }
@@ -1593,7 +1652,8 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     applyModelControls(model, edits);
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        manualGains_ = candidate.renderSettings.manualGains;
+        sourceBands_ = edits && !edits->sourceBands.empty() ? edits->sourceBands
+                                                            : candidate.renderSettings.manualGains;
         // Keep the internal pair for Learn Target. One-point FFT metadata
         // marks the synthetic spectra in both live and restored profiles.
         importedReference_ = reference;
@@ -1607,7 +1667,10 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     referenceReady_.store(true, std::memory_order_release);
     targetCorrectable_.store(false, std::memory_order_release);
     phase_.store(tonetrace::capture::WorkflowPhase::Frozen, std::memory_order_release);
-    confidence_.store(1.0, std::memory_order_release);
+    retainedReference_.store(false);
+    // Synthetic spectra reconstruct the EQ but carry no capture telemetry.
+    captureSeconds_.store(0.0, std::memory_order_release);
+    confidence_.store(0.0, std::memory_order_release);
     curveDriftDb_.store(0.0, std::memory_order_release);
     setStatus(tonetrace::capture::Status::Frozen);
     setWorkflowStepFromEngine(4);
@@ -1619,13 +1682,14 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
 void ToneTraceProcessor::timerCallback()
 {
     if (stateRestoreBusy_.load(std::memory_order_acquire)) return;
-    if (!navigationTonesAllowed() || hostProcessingActive_.load(std::memory_order_acquire))
+    const bool offline = offlineRendering_.load(std::memory_order_acquire);
+    if (!offline && (!navigationTonesAllowed() || hostProcessingActive_.load(std::memory_order_acquire)))
         stoppedTransportTone_.cancel();
     // Workflow first: a command held during Correct may start a recapture and
     // should win before we schedule any now-obsolete post-profile rebuild.
-    consumeWorkflowParameterChange();
     consumeDeferredWorkflowCommand();
     consumeMatchModeChange();
+    if (bandWritesPending_.load()) consumeBandAutomation();
     consumeCorrectionSettingChanges();
 
     if (pendingReferenceStartAfterCapacity_.load(std::memory_order_acquire))
@@ -1642,9 +1706,16 @@ void ToneTraceProcessor::timerCallback()
     // This is a non-blocking control-thread cleanup; it returns immediately if
     // the analysis worker currently owns the released core.
     correctionController_.collectRetiredKernels();
-    publishTelemetryParameters();
+    // Keep correction updates and resource reclamation running during a bounce.
+    // Publish the latest display state when the host returns to realtime mode.
+    if (offline) return;
+    const std::array<double, 5> status { double(statusCode()), double(lastCommandCode()),
+        captureSeconds(), captureConfidence(), curveDriftDb() };
+    const bool statusChanged = status != publishedStatus_;
+    publishedStatus_ = status;
+    publishBandValues();
     const auto revision = reportRevision();
-    if (revision != publishedReportRevision_)
+    if (statusChanged || revision != publishedReportRevision_)
     {
         publishedReportRevision_ = revision;
         sendChangeMessage();
@@ -1668,20 +1739,6 @@ void ToneTraceProcessor::consumeMatchModeChange()
     }
 
     lockedMatchModeIndex_.store(requested, std::memory_order_release);
-}
-
-void ToneTraceProcessor::consumeWorkflowParameterChange()
-{
-    const int previous = lastWorkflowStep_.load(std::memory_order_acquire);
-    const double requested = static_cast<double>(workflowStep_->get());
-    const int step = tonetrace::capture::workflowStepFromHostValue(requested, previous);
-    // Compare decoded commands, as the released CLAP wrapper does. JUCE's
-    // float range round-trips step 3 as 3.00000023842; comparing that raw value
-    // to integer 3 replays Correct on every timer tick, even after it succeeds.
-    if (step == previous) return;
-
-    setWorkflowStepFromEngine(step);
-    handleWorkflowCommand(step);
 }
 
 void ToneTraceProcessor::consumeDeferredWorkflowCommand()
@@ -1871,6 +1928,8 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
         return;
     }
 
+    if (!captureActive()) phaseBeforeCapture_.store(phase);
+    retainedReference_.store(false);
     if (step == 1)
     {
         cancelActiveTones();
@@ -1953,6 +2012,8 @@ void ToneTraceProcessor::handleWorkflowCommand(int step)
 
 void ToneTraceProcessor::performConfirmedReset()
 {
+    clearBandAutomation();
+    retainedReference_.store(false);
     setSoloSelection({});
     invalidateAnalysisWork();
     deferredWorkflowCommand_.store(0, std::memory_order_release);
@@ -1960,7 +2021,7 @@ void ToneTraceProcessor::performConfirmedReset()
 
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        std::fill(manualGains_.begin(), manualGains_.end(), 0.0);
+        sourceBands_.clear();
         importedReference_.reset();
         importedTarget_.reset();
     }
@@ -2016,6 +2077,7 @@ void ToneTraceProcessor::resetPublishedCaptureStateForCommand(
 
 void ToneTraceProcessor::resetWorkflowToReadyForStateLoad()
 {
+    retainedReference_.store(false);
     phase_.store(tonetrace::capture::WorkflowPhase::Ready, std::memory_order_release);
     pendingAudioCommand_.store(0, std::memory_order_release);
     deferredWorkflowCommand_.store(0, std::memory_order_release);
@@ -2038,6 +2100,7 @@ void ToneTraceProcessor::resetWorkflowToReadyForStateLoad()
 
 void ToneTraceProcessor::applyRestoredFrozenWorkflow(double restoredConfidence)
 {
+    retainedReference_.store(false);
     phase_.store(tonetrace::capture::WorkflowPhase::Frozen, std::memory_order_release);
     pendingAudioCommand_.store(0, std::memory_order_release);
     deferredWorkflowCommand_.store(0, std::memory_order_release);
@@ -2066,34 +2129,75 @@ void ToneTraceProcessor::setStatus(tonetrace::capture::Status value) noexcept
 
 void ToneTraceProcessor::bumpReportRevision() noexcept
 {
+    bandDisplayDirty_.store(true);
     reportRevision_.fetch_add(1, std::memory_order_release);
 }
 
-void ToneTraceProcessor::publishTelemetryParameters()
+void ToneTraceProcessor::clearBandAutomation()
 {
-    publishParameter(*statusParameter_, static_cast<double>(statusCode()));
-    publishParameter(*lastCommandParameter_, static_cast<double>(lastCommandCode()));
-    publishParameter(*confidenceParameter_, captureConfidence());
-    publishParameter(*curveDriftParameter_, curveDriftDb());
-    publishParameter(*captureTimeParameter_, captureSeconds());
+    const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
+    bandWritesPending_.store(false);
+    for (auto* band : bandParameters_) band->take(0);
+    bandDisplayDirty_.store(true);
 }
 
-void ToneTraceProcessor::publishParameter(juce::AudioParameterFloat& parameter,
-                                          double actualValue)
+void ToneTraceProcessor::consumeBandAutomation()
 {
-    const auto target = static_cast<float>(actualValue);
-    if (std::abs(static_cast<double>(parameter.get()) - static_cast<double>(target)) < 0.0005)
-        return;
-    parameter.setValueNotifyingHost(parameter.convertTo0to1(target));
+    if (analysisBusy()) return;
+    const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
+    if (!bandWritesPending_.exchange(false)) return;
+    const auto bands = bandDisplayState();
+    const int count = static_cast<int>(bands.finalDb.size());
+    bool changed = false;
+    {
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        for (int i = 0; i < int(bandParameters_.size()); ++i)
+        {
+            const auto requested = bandParameters_[i]->take(count);
+            if (!requested) continue;
+            const bool masked = bands.outsideRange(bands.frequenciesHz[i]);
+            const double db = masked ? bands.finalDb[i] : bands.editRange(i).clipValue(*requested);
+            // A controller may have cached the requested value even when
+            // clipping or masking leaves the audible setting unchanged.
+            if (std::abs(*requested - db) >= 0.0005) hostBandRefresh_.store(true);
+            if (masked) continue;
+            if (std::abs(db - bands.finalDb[i]) < 0.0005) continue;
+            tonetrace::jucebridge::editBand(sourceBands_, bands.finalDb.size(), i,
+                std::clamp(db - bands.automaticDb[i], -120.0, 120.0));
+            changed = true;
+        }
+    }
+    if (!changed) return;
+    if (correctionController_.sampleRate() > 0)
+        queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+    bumpReportRevision();
+}
+
+void ToneTraceProcessor::publishBandValues()
+{
+    const auto settings = currentObservedCorrectionSettings();
+    const bool refresh = hostBandRefresh_.exchange(false);
+    if (!bandDisplayDirty_.exchange(false) && !refresh && settings == publishedSettings_) return;
+    publishedSettings_ = settings;
+    const auto bands = bandDisplayState();
+    const int count = static_cast<int>(bands.finalDb.size());
+    bool metadata = count != publishedBandCount_;
+    bool values = false;
+    for (int i = 0; i < std::max(count, publishedBandCount_); ++i)
+    {
+        auto& band = *bandParameters_[i];
+        metadata |= band.setFrequency(i < count ? bands.frequencyText(i) : juce::String());
+        values |= band.publish(i < count ? bands.finalDb[i] : 0.0, false);
+    }
+    publishedBandCount_ = count;
+    if (metadata || values || refresh)
+        updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withParameterInfoChanged(true));
 }
 
 void ToneTraceProcessor::setWorkflowStepFromEngine(int step)
 {
     const auto bounded = std::clamp(step, 0, 7);
     lastWorkflowStep_.store(bounded, std::memory_order_release);
-    const auto target = static_cast<float>(bounded);
-    if (std::abs(static_cast<double>(workflowStep_->get()) - bounded) > 1.0e-7)
-        workflowStep_->setValueNotifyingHost(workflowStep_->convertTo0to1(target));
 }
 
 void ToneTraceProcessor::ensureCaptureCapacityForMode(tonetrace::capture::MatchMode mode)
@@ -2143,7 +2247,8 @@ tonetrace::jucebridge::CorrectionSettings ToneTraceProcessor::currentCorrectionS
     settings.rangeHighHz = continuousValue(tonetrace::product::kCorrectionRangeHighIndex);
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        settings.manualGains = manualGains_;
+        settings.manualGains = tonetrace::jucebridge::projectBands(
+            sourceBands_, static_cast<std::size_t>(settings.resolution));
     }
     return settings;
 }
@@ -2207,6 +2312,9 @@ tonetrace::CaptureDiagnostics ToneTraceProcessor::releasedDiagnostics(
 tonetrace::AudioBuffer ToneTraceProcessor::copyCaptureAudio(
     const tonetrace::capture::CaptureBuffer& capture, int sampleRate)
 {
+    // A final audio block can fail after the user requests Correct.
+    if (capture.failed())
+        throw std::runtime_error(tonetrace::capture::statusText(capture.failureStatus()));
     if (sampleRate <= 0 || capture.frames == 0 || capture.channelCount == 0
         || capture.channelCount > capture.channels.size())
         throw std::runtime_error("Capture contains no usable audio");
@@ -2244,8 +2352,7 @@ void ToneTraceProcessor::reconcileAppliedCorrection()
 
     if (analysisBusy()) return;
     auto requested = currentCorrectionSettings();
-    if (correctionMatches(requested, learned.get(), manual)
-        && requested.manualGains.size() == static_cast<std::size_t>(requested.resolution)) return;
+    if (correctionMatches(requested, learned.get(), manual)) return;
     if (learned && requested.rangeLowHz < requested.rangeHighHz)
         setStatus(tonetrace::capture::Status::SetupChanged);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile, std::move(requested));
@@ -2275,14 +2382,6 @@ void ToneTraceProcessor::queueAnalysisJob(AnalysisJobKind kind, tonetrace::juceb
         // Record the exact values being queued. Sampling the host a second
         // time here can lose a rapid automation reversal until another edit.
         auto& request = job.settings;
-        const auto count = static_cast<std::size_t>(request.resolution);
-        if (request.manualGains.size() != count)
-        {
-            const auto [low, high] = bandFrequencyRangeHz();
-            const std::lock_guard<std::mutex> manualLock(manualStateMutex_);
-            manualGains_ = tonetrace::resampleManualGains(manualGains_, count, low, high);
-            request.manualGains = manualGains_;
-        }
         const std::array<double, 7> observed {
             request.maximumCorrectionDb, request.correctionStrength,
             static_cast<double>(request.resolution), request.rangeLowHz, request.rangeHighHz,
@@ -2462,6 +2561,7 @@ bool ToneTraceProcessor::jobStillCurrent(const AnalysisJob& job) const noexcept
 
 void ToneTraceProcessor::invalidateAnalysisWork() noexcept
 {
+    peakTap_.interrupt();
     const std::lock_guard<std::mutex> lock(analysisMutex_);
     analysisEpoch_.fetch_add(1, std::memory_order_acq_rel);
     analysisBusy_.store(false, std::memory_order_release);
@@ -2505,15 +2605,37 @@ void ToneTraceProcessor::setSoloSelection(tonetrace::monitor::Selection selectio
     sendChangeMessage();
 }
 
+tonetrace::analysis::Thresholds ToneTraceProcessor::peakThresholds() const
+{
+    const std::lock_guard<std::mutex> lock(manualStateMutex_);
+    return peakThresholds_;
+}
+
+void ToneTraceProcessor::setPeakThresholds(tonetrace::analysis::Thresholds settings)
+{
+    if (!settings.valid()) return;
+    {
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        if (settings == peakThresholds_) return;
+        peakThresholds_ = settings;
+    }
+    updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withNonParameterStateChanged(true));
+}
+
 void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
+    // Hosts can save immediately after a parameter flush, before the next
+    // control tick. Commit pending faders before serialising the source grid.
+    consumeBandAutomation();
     juce::ValueTree state("ToneTraceJuce11State");
     state.setProperty("schema", kStateSchemaVersion, nullptr);
     for (const auto& record : stateParameters_)
         state.setProperty(record.key, static_cast<double>(record.parameter->getValue()), nullptr);
-    const auto [manualLow, manualHigh] = bandFrequencyRangeHz();
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        if (peakThresholds_.minimumDbfs)
+            state.setProperty("peakMinimumDbfs", *peakThresholds_.minimumDbfs, nullptr);
+        state.setProperty("peakProminenceDb", peakThresholds_.prominenceDb, nullptr);
         if (soloSelection_.range.active())
         {
             std::ostringstream solo;
@@ -2523,8 +2645,11 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
                  << soloSelection_.first << ' ' << soloSelection_.count << ' ' << soloSelection_.locked;
             state.setProperty("soloSelection", juce::String(solo.str()), nullptr);
         }
-        state.setProperty("manualGains", serializeManualGains(tonetrace::resampleManualGains(
-            manualGains_, static_cast<std::size_t>(bandCount()), manualLow, manualHigh)), nullptr);
+        const auto count = static_cast<std::size_t>(bandCount());
+        state.setProperty("manualGains", serializeManualGains(
+            tonetrace::jucebridge::projectBands(sourceBands_, count)), nullptr);
+        if (!sourceBands_.empty() && count != sourceBands_.size())
+            state.setProperty("sourceBands", serializeManualGains(sourceBands_), nullptr);
     }
 
     // If state arrived before prepareToPlay, preserve that exact validated core
@@ -2654,6 +2779,11 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         if (!std::isfinite(normalised) || normalised < 0.0 || normalised > 1.0) return false;
         restored.push_back(static_cast<float>(normalised));
     }
+    tonetrace::analysis::Thresholds thresholds;
+    if (state.hasProperty("peakMinimumDbfs"))
+        thresholds.minimumDbfs = static_cast<double>(state.getProperty("peakMinimumDbfs"));
+    thresholds.prominenceDb = static_cast<double>(state.getProperty("peakProminenceDb", thresholds.prominenceDb));
+    if (!thresholds.valid()) return false;
     tonetrace::monitor::Selection restoredSolo;
     if (state.hasProperty("soloSelection"))
     {
@@ -2703,6 +2833,15 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     if (schema == 3 && frozen)
         restoredManualGains = parsedCore.snapshot->renderSettings.manualGains;
 
+    if (state.hasProperty("sourceBands"))
+    {
+        std::vector<double> source;
+        if (!parseManualGains(state.getProperty("sourceBands").toString(), source)
+            || source.empty() || restoredManualGains.empty()) return false;
+        if (!tonetrace::jucebridge::matchesProjection(source, restoredManualGains)) return false;
+        restoredManualGains = std::move(source);
+    }
+
     // REAPER may round-trip our own persisted VST3 state during an ordinary
     // transport stop/restart. That state intentionally contains no raw capture.
     // If it is semantically identical to the state we already own, treating the
@@ -2726,20 +2865,25 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     if (currentCoreState.empty()) currentCoreState = correctionController_.saveProjectState(&currentManual);
     if (parametersEquivalent)
     {
-        const auto [low, high] = bandFrequencyRangeHz();
-        parametersEquivalent = restoredSolo == soloSelection()
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        parametersEquivalent = restoredSolo == soloSelection_
             && serializeAppliedManual(appliedManual) == serializeAppliedManual(currentManual)
-            && serializeManualGains(restoredManualGains) == serializeManualGains(
-                tonetrace::resampleManualGains(manualGainsCopy(), static_cast<std::size_t>(bandCount()), low, high));
+            && (sourceBands_.empty()
+                    ? std::all_of(restoredManualGains.begin(), restoredManualGains.end(),
+                                  [](double gain) { return gain == 0.0; })
+                    : restoredManualGains == sourceBands_);
     }
 
     if (tonetrace::capture::shouldPreserveCaptureForEquivalentStateEcho(
             phase_.load(std::memory_order_acquire), parametersEquivalent,
             coreState == currentCoreState))
     {
+        const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        peakThresholds_ = thresholds;
         return true;
     }
-    const double restoredConfidence = frozen
+    const double restoredConfidence = frozen && parsedCore.snapshot->reference.fftSize != 1
+        && parsedCore.snapshot->target.fftSize != 1
         ? std::min(parsedCore.snapshot->reference.confidence,
                    parsedCore.snapshot->target.confidence)
         : 0.0;
@@ -2780,23 +2924,14 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     // Validation is complete. The scope guard also releases workflow commands
     // if allocation or a host parameter listener throws while applying state.
+    clearBandAutomation();
     for (std::size_t index = 0; index < stateParameters_.size(); ++index)
         stateParameters_[index].parameter->setValueNotifyingHost(restored[index]);
 
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        if (frozen)
-        {
-            manualGains_ = tonetrace::resampleManualGains(
-                restoredManualGains, static_cast<std::size_t>(bandCount()),
-                parsedCore.snapshot->uncappedModel.analysisLowHz,
-                parsedCore.snapshot->uncappedModel.analysisHighHz);
-        }
-        else
-        {
-            manualGains_ = tonetrace::resampleManualGains(
-                restoredManualGains, static_cast<std::size_t>(bandCount()), 20.0, 20000.0);
-        }
+        sourceBands_ = std::move(restoredManualGains);
+        peakThresholds_ = thresholds;
         soloSelection_ = restoredSolo;
         soloRange_.store(restoredSolo.range);
         resetSoloFilter_.store(true);
@@ -2823,6 +2958,10 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
                            : appliedManual ? appliedManual->durationSeconds : 0.0);
     }
     bumpReportRevision();
+    // The host can query values synchronously inside state restoration.
+    const auto restoredBands = bandDisplayState();
+    for (std::size_t i = 0; i < bandParameters_.size(); ++i)
+        bandParameters_[i]->publish(i < restoredBands.finalDb.size() ? restoredBands.finalDb[i] : 0.0, false);
     sendChangeMessage();
     return true;
 }
@@ -2832,7 +2971,16 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     return new ToneTraceProcessor();
 }
 
+void toneTraceFinishClapFlush(juce::AudioProcessor& processor)
+{
+    auto& eq = static_cast<ToneTraceProcessor&>(processor);
+    eq.consumeBandAutomation();
+    eq.publishBandValues();
+}
+
 bool toneTraceRestoreClapState(juce::AudioProcessor& processor, const void* data, int size)
 {
-    return static_cast<ToneTraceProcessor&>(processor).restoreState(data, size);
+    if (!static_cast<ToneTraceProcessor&>(processor).restoreState(data, size)) return false;
+    toneTraceFinishClapFlush(processor);
+    return true;
 }

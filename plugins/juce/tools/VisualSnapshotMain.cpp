@@ -94,6 +94,14 @@ SnapshotResult renderAndWritePng(juce::Component& component,
     component.sendLookAndFeelChange();
     component.resized();
 
+    for (auto* child : component.getChildren())
+        if (auto* graph = dynamic_cast<ToneTraceGraphSurface*>(child); graph && graph->isVisible())
+        {
+            diagnostics << "PLOT " << file.getFileName() << " " << graph->plotBounds().getHeight() << "\n";
+            if (graph->plotBounds().getHeight() < 64 || graph->plotBounds().getWidth() < 80)
+                return fail("GRAPH_FAILURE", "plot below readable minimum");
+        }
+
     const int visibleChildren = countVisibleDirectChildren(component);
     const bool hasPeer = component.getPeer() != nullptr;
     diagnostics << "STATE " << file.getFileName()
@@ -256,12 +264,12 @@ int main(int argc, char** argv)
     juce::String manifest;
     juce::String focusManifest;
     juce::String diagnostics;
-    focusManifest << "Tone Trace 2.0 focus/layout manifest\n";
+    focusManifest << "Tone Trace 2.1 focus/layout manifest\n";
     focusManifest << "Visible keyboard-focusable direct children must be named, ordered, in bounds, and non-overlapping.\n\n";
-    manifest << "Tone Trace 2.0 visual snapshots\n";
+    manifest << "Tone Trace 2.1 visual snapshots\n";
     manifest << "These are JUCE createComponentSnapshot() renders of the real ToneTraceEditor on this machine.\n";
     manifest << "They use SoftwareImageType for deterministic readback and test logical layout rather than platform DPI scaling.\n\n";
-    diagnostics << "Tone Trace 2.0 snapshot diagnostics\n";
+    diagnostics << "Tone Trace 2.1 snapshot diagnostics\n";
     diagnostics << "peer=none-offscreen-supported is expected for Component::createComponentSnapshot().\n";
     diagnostics << "Failure kinds: COMPONENT_FAILURE, PEER_FAILURE, LAYOUT_FAILURE, SNAPSHOT_FAILURE, UNIFORM_IMAGE_FAILURE, PNG_WRITE_FAILURE.\n\n";
 
@@ -323,7 +331,120 @@ int main(int argc, char** argv)
             manifest << (search.ok ? "PASS " : "FAIL ") << findName << "\n";
             inspectFocusableChildren(manualView, findName, focusManifest, ok);
             manualView.snapshotFrequency().onEscapeKey();
+            manualView.setSnapshotPage(4);
+            const auto bands = juce::String(size.name) + "_manual-bands.png";
+            const auto rendered = renderAndWritePng(manualView, output.getChildFile(bands), diagnostics);
+            ok = ok && rendered.ok;
+            manifest << (rendered.ok ? "PASS " : "FAIL ") << bands << "\n";
+            inspectFocusableChildren(manualView, bands, focusManifest, ok);
+            manualView.setSnapshotPage(1);
         }
+    }
+
+    {
+        ToneTraceProcessor probe;
+        probe.prepareToPlay(48000, 512);
+        ToneTraceEditor view(probe);
+        view.setVisible(true);
+        view.setSize(960, 780);
+        const auto initial = renderAndWritePng(view, output.getChildFile("first-open.png"), diagnostics);
+        ok = ok && initial.ok;
+        manifest << (initial.ok ? "PASS " : "FAIL ") << "first-open.png\n";
+        inspectFocusableChildren(view, "first-open.png", focusManifest, ok);
+        // Search intentionally stops in hidden editors. Use a non-activating
+        // native peer off screen so the normal visibility checks still run.
+        view.setVisible(false);
+        view.setTopLeftPosition(-10000, -10000);
+        view.addToDesktop(juce::ComponentPeer::windowIsTemporary
+                          | juce::ComponentPeer::windowIgnoresKeyPresses);
+        view.setVisible(true);
+        juce::AudioBuffer<float> input(2, 512);
+        juce::MidiBuffer midi;
+        juce::Random noise(42712);
+        const auto feed = [&](ToneTraceProcessor& source, int blocks, double colour)
+        {
+            for (int block = 0; block < blocks; ++block)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const double t = (block * 512 + i) * juce::MathConstants<double>::twoPi / 48000;
+                    const float value = float(0.15 * std::sin(843.75 * t) + 0.06 * std::sin(984.375 * t)
+                                              + colour * (noise.nextFloat() - 0.5));
+                    for (int ch = 0; ch < 2; ++ch) input.setSample(ch, i, value);
+                }
+                source.processBlock(input, midi);
+                if (view.searching()) view.advanceSearchForTest();
+            }
+        };
+        const auto record = [&](ToneTraceEditor& editor, const juce::String& state)
+        {
+            for (const auto& size : sizes)
+            {
+                editor.setSize(size.width, size.height);
+                const auto name = juce::String(size.name) + "_" + state + ".png";
+                const auto result = renderAndWritePng(editor, output.getChildFile(name), diagnostics);
+                manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
+                ok = ok && result.ok;
+                inspectFocusableChildren(editor, name, focusManifest, ok);
+            }
+        };
+        ToneTraceGraphSurface* graph = nullptr;
+        for (auto* child : view.getChildren())
+            if (auto* surface = dynamic_cast<ToneTraceGraphSurface*>(child)) graph = surface;
+        if (!graph) return 3;
+        view.keyPressed(juce::KeyPress('A'));
+        feed(probe, 48, 0.0);
+        if (!view.searching()) return 3;
+        record(view, "input-spectrum");
+        view.keyPressed(juce::KeyPress('A'));
+        const auto first = view.snapshotReadout();
+        if (graph->lastPeak() != 843.75) return 3;
+        record(view, "finished");
+        view.keyPressed(juce::KeyPress('W'));
+        const auto second = view.snapshotReadout();
+        if (!first.startsWith("844 Hz, band 17") || !second.startsWith("984 Hz, band 17"))
+        {
+            std::cerr << "Expected two peaks sharing band 17, got " << first << " and " << second << std::endl;
+            return 3;
+        }
+        if (graph->lastPeak() != 984.375) return 3;
+        record(view, "weaker");
+        graph->onInspectFrequency(600);
+        if (graph->lastPeak() != 984.375 || view.snapshotReadout() == second) return 3;
+        view.keyPressed(juce::KeyPress('T'));
+        record(view, "peak-trace");
+        view.keyPressed(juce::KeyPress('T'));
+        view.keyPressed(juce::KeyPress('A'));
+        feed(probe, 24, 0.0);
+        if (graph->lastPeak() != 0.0) return 3;
+        view.keyPressed(juce::KeyPress(juce::KeyPress::escapeKey));
+        if (view.searching() || !view.snapshotReadout().containsIgnoreCase("cancel")) return 3;
+        if (graph->lastPeak() != 984.375) return 3;
+        record(view, "cancelled");
+        view.keyPressed(juce::KeyPress('A', juce::ModifierKeys::shiftModifier, 0));
+        if (view.snapshotReadout() != second) return 3;
+        view.setVisible(false);
+        view.removeFromDesktop();
+
+        ToneTraceProcessor match;
+        match.prepareToPlay(48000, 512);
+        match.setToggleFromUi(tonetrace::product::kToneNotificationsIndex, false);
+        match.setWorkflowFromUi(1);
+        feed(match, 400, 0.16);
+        match.setWorkflowFromUi(2);
+        feed(match, 400, 0.04);
+        match.setWorkflowFromUi(3);
+        using Status = tonetrace::capture::Status;
+        for (int i = 0; i < 1500 && match.statusCode() == static_cast<int>(Status::Analyzing); ++i)
+            juce::Thread::sleep(10);
+        if (match.statusCode() != static_cast<int>(Status::Preview)
+            || !match.exportableReference() || !match.exportableTarget())
+        {
+            std::cerr << "Live match failed: " << match.statusSummary(false) << std::endl;
+            return 3;
+        }
+        ToneTraceEditor preview(match);
+        record(preview, "live-match");
     }
 
     // Populated curves and bypass must be reviewed as well as the empty layout.
@@ -349,7 +470,7 @@ int main(int argc, char** argv)
                 populated.snapshotSolo(false);
                 populated.setSnapshotPage(page);
                 if (page >= 3 && !bypass) populated.snapshotSolo(true);
-                const auto name = juce::String(size.name) + (bypass ? "_bypassed_" : "_learned_") + pageName(page) + ".png";
+                const auto name = juce::String(size.name) + (bypass ? "_bypassed_" : "_imported_") + pageName(page) + ".png";
                 const auto result = renderAndWritePng(populated, output.getChildFile(name), diagnostics);
                 ok = ok && result.ok;
                 manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
@@ -416,9 +537,96 @@ int main(int argc, char** argv)
     manifest << (errorResult.ok ? "PASS " : "FAIL ") << "minimum_invalid-entry.png\n";
     inspectFocusableChildren(dense, "minimum_invalid-entry.png", focusManifest, ok);
 
+    {
+        ToneTraceProcessor extremes;
+        extremes.prepareToPlay(48000, 256);
+        auto narrow = model;
+        narrow.analysisLowHz = 17000;
+        narrow.analysisHighHz = 18000;
+        narrow.nodes = { { 17000, -18, 1 }, { 17500, -18, 1 }, { 18000, -18, 1 } };
+        narrow.resolution = 120;
+        tonetrace::jucebridge::CorrectionEdits edits;
+        edits.manualGains.assign(120, -108.125);
+        edits.manualGains[1] = 105.875;
+        edits.rangeLowHz = 17004;
+        const auto resultImport = extremes.importModel(narrow, &edits);
+        if (!resultImport.ok)
+        {
+            std::cerr << "Signed fader fixture: " << resultImport.message << std::endl;
+            return 3;
+        }
+        ToneTraceEditor view(extremes);
+        view.setSize(720, 640);
+        view.setSnapshotPage(3);
+        const juce::String name = "minimum_signed-values.png";
+        const auto result = renderAndWritePng(view, output.getChildFile(name), diagnostics);
+        ok = ok && result.ok;
+        manifest << (result.ok ? "PASS " : "FAIL ") << name << "\n";
+        inspectFocusableChildren(view, name, focusManifest, ok);
+    }
+
+    // The deepest cut is on the last page. The first page must already
+    // use that scale, and moving the cut inward must move its thumb.
+    for (const auto& size : sizes)
+    {
+        ToneTraceProcessor eq;
+        eq.prepareToPlay(48000, 256);
+        auto learned = model;
+        learned.resolution = 120;
+        for (auto& node : learned.nodes) node.gainDb = 18;
+        tonetrace::jucebridge::CorrectionEdits edits;
+        edits.correctionStrength = -1;
+        edits.maximumCorrectionDb = 12;
+        edits.manualGains.assign(120, 12);
+        edits.manualGains[0] = 18;
+        edits.manualGains[1] = 6;
+        edits.manualGains[2] = 24;
+        edits.manualGains[118] = 18;
+        edits.manualGains[119] = -36;
+        if (!eq.importModel(learned, &edits).ok) return 3;
+        ToneTraceEditor view(eq);
+        view.setSize(size.width, size.height);
+        float zero = 0, equal = 0, bottom = 0;
+        for (int step = 0; step < 3; ++step)
+        {
+            view.setSnapshotPage(step == 0 ? 3 : view.getSnapshotPageCount());
+            const auto name = juce::String(size.name) + "_scale-" + juce::String(step) + ".png";
+            const auto result = renderAndWritePng(view, output.getChildFile(name), diagnostics);
+            inspectFocusableChildren(view, name, focusManifest, ok);
+            bool found = false;
+            for (auto* child : view.getChildren())
+            {
+                auto* f = dynamic_cast<ToneTraceBandSlider*>(child);
+                if (!f || !f->isVisible()) continue;
+                const auto y = [&](double db) { return f->getY() + f->getPositionOfValue(db); };
+                if (!zero) { zero = y(0); equal = y(6); }
+                if (zero != y(0) || equal != y(6) || equal >= zero) return 3;
+                if (f->bandIndex() == (step == 0 ? 0 : 119))
+                {
+                    found = true;
+                    const double expected = step == 0 ? 6 : step == 1 ? -48 : -42;
+                    const auto pos = y(f->getValue());
+                    diagnostics << "SCALE " << name << " zero=" << zero << " +6=" << equal
+                                << " db=" << f->getValue() << " y=" << pos << "\n";
+                    if (std::abs(f->getValue() - expected) > 0.001
+                        || std::abs(pos - (zero + (equal - zero) * expected / 6)) > 0.01) return 3;
+                    if (step == 1)
+                    {
+                        bottom = pos;
+                        f->keyPressed(juce::KeyPress(juce::KeyPress::pageUpKey));
+                    }
+                    if (step == 2 && pos >= bottom) return 3;
+                }
+            }
+            ok = ok && result.ok && found;
+            manifest << (result.ok && found ? "PASS " : "FAIL ") << name << "\n";
+            if (step == 1) view.flushSnapshotEdits();
+        }
+    }
+
     if (auto options = editor.createOptionsSnapshotComponent())
     {
-        const auto file = output.getChildFile("options-dialog_470x270.png");
+        const auto file = output.getChildFile("options-dialog_470x358.png");
         const auto result = renderAndWritePng(*options, file, diagnostics);
         ok = ok && result.ok;
         manifest << (result.ok ? "PASS " : "FAIL ") << file.getFileName();
@@ -430,8 +638,8 @@ int main(int argc, char** argv)
     else
     {
         ok = false;
-        manifest << "FAIL options-dialog_470x270.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
-        diagnostics << "FAIL options-dialog_470x270.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
+        manifest << "FAIL options-dialog_470x358.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
+        diagnostics << "FAIL options-dialog_470x358.png | COMPONENT_FAILURE | Options snapshot component was not created\n";
     }
 
     output.getChildFile("SNAPSHOT_MANIFEST.txt").replaceWithText(manifest);

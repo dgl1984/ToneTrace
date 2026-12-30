@@ -2,6 +2,7 @@
 
 #include <JuceHeader.h>
 #include "SoloMonitor.h"
+#include "PeakAnalysis.h"
 
 #include <array>
 #include <atomic>
@@ -31,7 +32,18 @@ struct ToneTraceTransferResult
 
 struct ToneTraceBandDisplayState
 {
+    double lowHz = 0.0, highHz = 0.0;
+    bool outsideRange(double hz) const noexcept { return highHz <= lowHz || hz < lowHz || hz > highHz; }
+    juce::String frequencyText(std::size_t index) const;
     double limitDb = 60.0;
+    // Extend only the occupied end of an over-limit fader. The other end
+    // stays at its ordinary limit, subject to the stored trim capacity.
+    juce::Range<double> editRange(std::size_t index) const
+    {
+        const double low = std::max(-limitDb, automaticDb[index] - 120.0);
+        const double high = std::min(limitDb, automaticDb[index] + 120.0);
+        return { std::min(low, finalDb[index]), std::max(high, finalDb[index]) };
+    }
     std::vector<double> frequenciesHz;
     std::vector<double> automaticDb;
     std::vector<double> finalDb;
@@ -97,16 +109,13 @@ public:
     void endToggleGesture(std::size_t index) { toggleParameters_.at(index)->endChangeGesture(); }
     const juce::AudioParameterChoice& matchModeParameter() const noexcept { return *matchMode_; }
     int matchModeIndex() const noexcept;
-    void beginMatchModeGesture();
+    tonetrace::analysis::Thresholds peakThresholds() const;
+    void setPeakThresholds(tonetrace::analysis::Thresholds settings);
     void setMatchModeFromUi(int index);
-    void endMatchModeGesture();
-
-    juce::AudioParameterFloat& workflowParameter() noexcept { return *workflowStep_; }
-    juce::AudioParameterFloat& statusParameter() noexcept { return *statusParameter_; }
-    juce::AudioParameterFloat& lastCommandParameter() noexcept { return *lastCommandParameter_; }
-    juce::AudioParameterFloat& confidenceParameter() noexcept { return *confidenceParameter_; }
-    juce::AudioParameterFloat& curveDriftParameter() noexcept { return *curveDriftParameter_; }
-    juce::AudioParameterFloat& captureTimeParameter() noexcept { return *captureTimeParameter_; }
+    juce::AudioProcessorParameter* getBypassParameter() const override
+    {
+        return toggleParameters_[tonetrace::product::kBypassIndex];
+    }
 
     void setWorkflowFromUi(int step);
     [[nodiscard]] int workflowStep() const noexcept;
@@ -118,6 +127,7 @@ public:
     [[nodiscard]] double curveDriftDb() const noexcept;
     [[nodiscard]] bool referenceReady() const noexcept { return referenceReady_.load(std::memory_order_acquire); }
     [[nodiscard]] bool captureActive() const noexcept;
+    bool cancelCapture();
     [[nodiscard]] bool targetReady() const noexcept { return targetCorrectable_.load(std::memory_order_acquire); }
     [[nodiscard]] std::size_t captureStorageBytes() const noexcept
     {
@@ -132,7 +142,7 @@ public:
     {
         return reportRevision_.load(std::memory_order_acquire);
     }
-    [[nodiscard]] juce::String statusSummary() const;
+    [[nodiscard]] juce::String statusSummary(bool searching = false) const;
     [[nodiscard]] juce::String correctionNotice() const;
 
     // Product-state access used by the editor. These are snapshots/copies; the
@@ -155,12 +165,10 @@ public:
     [[nodiscard]] int bandCount() const noexcept;
     [[nodiscard]] std::pair<double, double> bandFrequencyRangeHz() const;
     [[nodiscard]] double bandFrequencyHz(std::size_t index) const;
-    [[nodiscard]] double bandAutomaticDb(std::size_t index) const;
     [[nodiscard]] double bandValueDb(std::size_t index) const;
-    [[nodiscard]] double bandLimitDb() const;
     [[nodiscard]] ToneTraceBandDisplayState bandDisplayState() const;
-    void setBandValueDb(std::size_t index, double finalDb);
-    void neutralizeBand(std::size_t index);
+    juce::Result setBandValueDb(std::size_t index, double finalDb, int expectedResolution = 0);
+    juce::Result neutralizeBand(std::size_t index);
     tonetrace::monitor::Selection soloSelection() const;
     void setSoloSelection(tonetrace::monitor::Selection);
     void requestNavigationTone(double frequencyHz) noexcept;
@@ -174,8 +182,11 @@ public:
         const tonetrace::jucebridge::CorrectionEdits* edits = nullptr);
 
 private:
-    // Message-thread only. Survives editor recreation, never saved in project state.
     friend class ToneTraceEditor;
+    tonetrace::analysis::Thresholds peakThresholds_; // guarded by manualStateMutex_
+    tonetrace::analysis::Tap peakTap_;
+    // Message-thread only. Survives editor recreation, never saved in project state.
+    tonetrace::analysis::PeakResults peakResults_;
     double lastFocusedBandHz_ = 0.0;
     struct StateParameterRecord
     {
@@ -202,7 +213,6 @@ private:
 
     void timerCallback() override;
     void consumeMatchModeChange();
-    void consumeWorkflowParameterChange();
     void consumeDeferredWorkflowCommand();
     void consumeCorrectionSettingChanges();
     void handleWorkflowCommand(int step);
@@ -225,8 +235,10 @@ private:
     void applyRestoredFrozenWorkflow(double confidence);
     void setStatus(tonetrace::capture::Status status) noexcept;
     void bumpReportRevision() noexcept;
-    void publishTelemetryParameters();
-    void publishParameter(juce::AudioParameterFloat& parameter, double actualValue);
+    friend void toneTraceFinishClapFlush(juce::AudioProcessor&);
+    void publishBandValues();
+    void consumeBandAutomation();
+    void clearBandAutomation();
     void setWorkflowStepFromEngine(int step);
     void ensureCaptureCapacityForMode(tonetrace::capture::MatchMode mode);
     [[nodiscard]] bool captureBuffersReadyForMode(tonetrace::capture::MatchMode mode) const noexcept;
@@ -267,15 +279,18 @@ private:
 
     std::array<juce::AudioParameterFloat*, tonetrace::product::kImplementedContinuousControls.size()>
         continuousParameters_ {};
-    juce::AudioParameterChoice* matchMode_ = nullptr; // owned by AudioProcessor
+    std::unique_ptr<juce::AudioParameterChoice> matchMode_;
     std::array<juce::AudioParameterBool*, tonetrace::product::kImplementedToggleControls.size()>
         toggleParameters_ {};
-    juce::AudioParameterFloat* workflowStep_ = nullptr; // owned by AudioProcessor
-    juce::AudioParameterFloat* statusParameter_ = nullptr; // host mirror only
-    juce::AudioParameterFloat* lastCommandParameter_ = nullptr; // host mirror only
-    juce::AudioParameterFloat* confidenceParameter_ = nullptr; // host mirror only
-    juce::AudioParameterFloat* curveDriftParameter_ = nullptr; // host mirror only
-    juce::AudioParameterFloat* captureTimeParameter_ = nullptr; // host mirror only
+    class BandParameter;
+    std::array<BandParameter*, 120> bandParameters_ {};
+    std::mutex bandCommitMutex_; // control thread and project save only
+    std::atomic<bool> bandWritesPending_ { false };
+    std::atomic<bool> bandDisplayDirty_ { true };
+    std::atomic<bool> hostBandRefresh_ { false };
+    std::array<double, 5> publishedStatus_ {};
+    std::array<double, 7> publishedSettings_ {};
+    int publishedBandCount_ = 0;
     std::vector<StateParameterRecord> stateParameters_;
 
     tonetrace::monitor::Selection soloSelection_; // manualStateMutex_, never read on the audio thread
@@ -313,6 +328,8 @@ private:
 
     std::atomic<tonetrace::capture::WorkflowPhase> phase_ {
         tonetrace::capture::WorkflowPhase::Ready };
+    std::atomic<tonetrace::capture::WorkflowPhase> phaseBeforeCapture_ { tonetrace::capture::WorkflowPhase::Ready };
+    std::atomic<bool> retainedReference_ { false };
     std::atomic<int> status_ { static_cast<int>(tonetrace::capture::Status::Ready) };
     std::atomic<int> lastCommand_ { 0 };
     std::atomic<double> captureSeconds_ { 0.0 };
@@ -361,7 +378,8 @@ private:
 
 
     mutable std::mutex manualStateMutex_;
-    std::vector<double> manualGains_ = std::vector<double>(30, 0.0);
+    // Only edits change the source. Resolution changes merely project it.
+    std::vector<double> sourceBands_;
     std::optional<tonetrace::SpectrumCapture> importedReference_;
     std::optional<tonetrace::SpectrumCapture> importedTarget_;
 

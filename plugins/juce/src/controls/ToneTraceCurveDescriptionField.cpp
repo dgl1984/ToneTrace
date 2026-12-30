@@ -14,13 +14,7 @@ ToneTraceCurveDescriptionField::ToneTraceCurveDescriptionField(
     bool contextSensitive)
     : ToneTraceReadOnlyField(name, description, multiLine),
       contextSensitive_(contextSensitive)
-{
-    if (contextSensitive_)
-    {
-        worker_ = std::thread([this] { workerLoop(); });
-        startTimer(2000);
-    }
-}
+{}
 
 ToneTraceCurveDescriptionField::~ToneTraceCurveDescriptionField()
 {
@@ -62,6 +56,7 @@ void ToneTraceCurveDescriptionField::setContentImpl(
     }
 
     auto& processor = editor->processor_;
+    if (processor.isNonRealtime()) return;
     int stage = 0;
     if (processor.analysisBusy() && processor.workflowStep() == 3)
         stage = 2;
@@ -70,6 +65,9 @@ void ToneTraceCurveDescriptionField::setContentImpl(
                  && processor.referenceReady()))
         stage = 1;
 
+    const bool growing = stage == 1 && processor.workflowStep() == 1;
+    if (growing && !isTimerRunning()) startTimer(2000);
+    if (!growing) stopTimer();
     const auto revision = processor.reportRevision();
 
     // Repeat the pre-match report only when the spectrum data actually changed.
@@ -127,6 +125,7 @@ void ToneTraceCurveDescriptionField::timerCallback()
 
 void ToneTraceCurveDescriptionField::queueReport(ToneTraceProcessor& processor, int stage)
 {
+    if (!worker_.joinable()) worker_ = std::thread([this] { workerLoop(); });
     const std::lock_guard<std::mutex> lock(workerMutex_);
     pendingJob_ = ReportJob { &processor, stage, generation_ };
     workerCv_.notify_one();

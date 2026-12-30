@@ -133,6 +133,46 @@ int main()
     check(target.confidenceLevel >= 1,
           "stable accepted Target material must eventually reach at least low confidence");
 
+    tc::CaptureBuffer fault;
+    fault.prepare(sampleRate, 1.0);
+    std::array<float, 128> block{};
+    block.fill(0.5f);
+    const float* channels[] { block.data(), block.data() };
+    const auto append = [&](int width) {
+        fault.append(channels, width, block.size(), sampleRate, tc::MatchMode::FullMix);
+    };
+    for (int width : { 1, 2 })
+    {
+        fault.reset();
+        append(width);
+        const auto retained = fault.frames;
+        append(3 - width);
+        append(width);
+        check(fault.failed() && fault.failureStatus() == tc::Status::ChannelLayoutChanged
+              && !fault.readyForSave(sampleRate) && fault.frames == retained
+              && fault.diagnostics.nonFiniteSamples == 0, "layout failure must latch until restart");
+    }
+    for (float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+    {
+        fault.reset();
+        block.fill(bad);
+        append(2);
+        const auto profile = fault.profileDiagnostics();
+        check(fault.failed() && fault.failureStatus() == tc::Status::NonFiniteInput
+              && fault.diagnostics.nonFiniteSamples == 2 * block.size()
+              && profile.sampleCount == 0 && profile.nonFiniteSamples == 0, "received vs retained diagnostics");
+    }
+    fault.reset();
+    block.fill(0.5f);
+    append(2);
+    check(!fault.failed() && fault.frames > 0, "restart must clear capture errors");
+
+    tc::CaptureBuffer exact;
+    exact.prepare(sampleRate, 0.02);
+    const std::vector<float> fullBlock(exact.capacityFrames, 0.5F);
+    appendMono(exact, fullBlock, sampleRate, tc::MatchMode::FullMix, 64);
+    check(exact.overflowed && exact.frames == fullBlock.size(), "full cue must not require another input sample");
+
     tc::CaptureBuffer tiny;
     tiny.prepare(sampleRate, 0.02);
     const auto tooLong = sine(sampleRate, 0.10, 1000.0, 0.4F);

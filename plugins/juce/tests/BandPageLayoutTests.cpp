@@ -19,28 +19,43 @@ void require(bool condition, const std::string& message)
     }
 }
 
-void expect(int count, int widthCapacity, std::vector<int> expected)
+void expect(int count, std::vector<int> expected)
 {
-    const auto actual = tonetrace::ui::toneTraceBandPageSizes(count, widthCapacity);
+    const auto actual = tonetrace::ui::toneTraceBandPageSizes(count);
     require(actual == expected, "unexpected page layout for " + std::to_string(count) + " bands");
     require(std::accumulate(actual.begin(), actual.end(), 0) == count,
             "page layout lost or duplicated bands");
     for (const int size : actual)
-        require(size >= 1 && size <= 10 && size <= std::max(1, widthCapacity),
-                "page exceeded released/width capacity");
+        require(size >= 1 && size <= 10,
+                "page exceeded ten bands");
 }
 }
 
 int main()
 {
-    expect(30, 30, {10, 10, 10});
-    expect(31, 30, {8, 8, 8, 7});
-    expect(20, 30, {10, 10});
-    expect(11, 30, {6, 5});
-    expect(9, 30, {9});
-    expect(30, 7, {6, 6, 6, 6, 6});
-    expect(31, 5, {5, 5, 5, 4, 4, 4, 4});
-    require(tonetrace::ui::toneTraceBandPageSizes(0, 10).empty(),
+    for (int resolution = 1; resolution <= 120; ++resolution)
+    {
+        int firstBand = 0;
+        double previousEdge = 20.0;
+        for (int count : tonetrace::ui::toneTraceBandPageSizes(resolution))
+        {
+            require(count == std::min(10, resolution - firstBand), "unstable band boundary");
+            const auto edges = tonetrace::ui::toneTraceBandPageSweepEdges(
+                resolution, firstBand, count, 20.0, 20000.0);
+            require(edges.first == previousEdge && edges.second > edges.first,
+                    "gap, overlap or empty page Solo range");
+            previousEdge = edges.second;
+            firstBand += count;
+        }
+        require(firstBand == resolution && previousEdge == 20000.0, "incomplete Solo coverage");
+    }
+
+    expect(30, {10, 10, 10});
+    expect(31, {10, 10, 10, 1});
+    expect(35, {10, 10, 10, 5});
+    expect(11, {10, 1});
+    expect(9, {9});
+    require(tonetrace::ui::toneTraceBandPageSizes(0).empty(),
             "zero bands should produce no pages");
 
     const auto first = tonetrace::ui::toneTraceBandPageSweepEdges(30, 0, 10, 20.0, 20000.0);

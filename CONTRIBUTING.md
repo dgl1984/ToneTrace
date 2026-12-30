@@ -75,9 +75,7 @@ plug-ins on the machine.
 
 `CMakePresets.json` contains a macOS universal preset that uses the same JUCE
 processor/editor source as Windows. The Linux preset is deliberately engine-only
-verification; it does not build a substitute plug-in wrapper. No macOS/Linux
-binary release is claimed until those builds receive host, validator, listening,
-and accessibility acceptance on the target platform.
+verification; it does not build a substitute plug-in wrapper. The universal macOS package includes AU, VST3 and CLAP. Manual host, listening and VoiceOver checks remain outstanding on macOS.
 
 There is one supported plug-in implementation in this repository: `plugins/juce`.
 VST3 and CLAP are produced from that shared implementation. This keeps future

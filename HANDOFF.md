@@ -1,4 +1,4 @@
-# Tone Trace 2.0 source handoff
+# Tone Trace 2.1 source handoff
 
 Start with `README.md`, `TESTING.md`, and `plugins/README.md`.
 
@@ -36,7 +36,7 @@ When verifying a Windows package, check the following items on the packaged buil
 ## Accessibility/platform rule
 
 Spoken announcements must use the platform accessibility system, never a speech
-synthesizer. Windows has an isolated UI Automation path; Apple builds use JUCE's
+synthesizer. Windows uses the NVDA controller when available and falls back to UI Automation notifications. Apple builds use JUCE's
 native accessibility announcement path. Preserve keyboard operation, control names,
 roles, focus order, spoken dB values, and exact-entry behavior while porting.
 

@@ -176,6 +176,7 @@ target_sources(ToneTraceProcessorStateTests PRIVATE
   src/controls/ToneTraceToggleControl.cpp
   src/controls/ToneTraceCommandButton.cpp
   src/controls/ToneTraceReadOnlyField.cpp
+  src/PeakAnalysis.cpp
   src/ui/ToneTraceGraphSurface.cpp
   src/ui/ToneTraceBandPageLayout.cpp
 )
@@ -197,6 +198,7 @@ target_compile_definitions(ToneTraceProcessorStateTests PRIVATE
 
 target_link_libraries(ToneTraceProcessorStateTests PRIVATE
   juce::juce_audio_utils
+  juce::juce_dsp
   juce::juce_gui_extra
   PUBLIC
   juce::juce_recommended_config_flags
@@ -249,6 +251,7 @@ target_sources(ToneTraceEQ PRIVATE
   src/controls/ToneTraceToggleControl.cpp
   src/controls/ToneTraceCommandButton.cpp
   src/controls/ToneTraceReadOnlyField.cpp
+  src/PeakAnalysis.cpp
   src/ui/ToneTraceGraphSurface.cpp
   src/ui/ToneTraceBandPageLayout.cpp
 )
@@ -266,6 +269,7 @@ target_compile_definitions(ToneTraceEQ PUBLIC
 
 target_link_libraries(ToneTraceEQ PRIVATE
   juce::juce_audio_utils
+  juce::juce_dsp
   PUBLIC
   juce::juce_recommended_config_flags
   juce::juce_recommended_lto_flags
@@ -291,6 +295,7 @@ if(NOT TARGET clap_juce_sources)
   set(CLAP_JUCE_EXTENSIONS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
   add_subdirectory("${CLAP_JUCE_EXTENSIONS_DIR}" clap-juce-extensions EXCLUDE_FROM_ALL)
 endif()
+include(cmake/ToneTraceVst3Compatibility.cmake)
 include(cmake/ToneTraceClapCompatibility.cmake)
 clap_juce_extensions_plugin(TARGET ToneTraceEQ
   CLAP_ID "com.lanesaudio.tonetrace-eq"
@@ -391,6 +396,7 @@ target_sources(ToneTraceVisualSnapshots PRIVATE
   src/controls/ToneTraceToggleControl.cpp
   src/controls/ToneTraceCommandButton.cpp
   src/controls/ToneTraceReadOnlyField.cpp
+  src/PeakAnalysis.cpp
   src/ui/ToneTraceGraphSurface.cpp
   src/ui/ToneTraceBandPageLayout.cpp
 )
@@ -409,6 +415,7 @@ target_compile_definitions(ToneTraceVisualSnapshots PRIVATE
 
 target_link_libraries(ToneTraceVisualSnapshots PRIVATE
   juce::juce_audio_utils
+  juce::juce_dsp
   juce::juce_gui_extra
   PUBLIC
   juce::juce_recommended_config_flags

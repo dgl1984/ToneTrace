@@ -17,6 +17,8 @@ public:
     std::function<void(std::size_t, int)> onNavigate;
     std::function<void()> onToggleTrace;
 
+    double valueToProportionOfLength(double value) override;
+    double proportionOfLengthToValue(double proportion) override;
     void paint(juce::Graphics&) override;
     bool keyPressed(const juce::KeyPress&) override;
     void focusGained(juce::Component::FocusChangeType) override;
@@ -24,8 +26,8 @@ public:
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
-    void setFrequencyText(const juce::String&);
-    void setBandIdentity(std::size_t bandIndex, double frequencyHz, double limitDb);
+    void setFrequencyText(const juce::String&, bool outsideRange);
+    void setBandIdentity(std::size_t bandIndex, double frequencyHz, juce::Range<double> range, double scaleDb);
     void setFromProcessor(double valueDb);
     [[nodiscard]] std::size_t bandIndex() const noexcept { return bandIndex_; }
     [[nodiscard]] double frequencyHz() const noexcept { return frequencyHz_; }
@@ -38,9 +40,10 @@ private:
 
     std::size_t bandIndex_ = 0;
     double frequencyHz_ = 1000.0;
-    double limitDb_ = 18.0;
+    double scaleDb_ = 18.0;
     bool syncing_ = false;
     juce::String frequencyText_;
+    bool outsideRange_ = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ToneTraceBandSlider)
 };

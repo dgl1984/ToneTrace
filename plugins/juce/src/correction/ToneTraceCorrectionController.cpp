@@ -43,11 +43,8 @@ IrRenderSettings CorrectionController::makeRenderSettings(const CorrectionSettin
     render.sampleRate = sampleRate_;
     render.correctionStrength = settings.correctionStrength;
     render.correctionSharpness = settings.correctionSharpness;
-    // Product Foundation 01a/Candidate C already proved Correction Gain as one
-    // separate 20 ms JUCE output-trim stage. Keep that single ownership path;
-    // the learned profile is rendered at 0 dB global gain and the JUCE stage is
-    // applied afterwards. Static transfer therefore matches released 1.0.5
-    // without creating two owners for the same parameter.
+    // The processor smooths output gain after filtering. Keep it out of
+    // the rendered profile so the gain is applied exactly once.
     render.correctionGainDb = 0.0;
     render.rangeLowHz = settings.rangeLowHz;
     render.rangeHighHz = settings.rangeHighHz;

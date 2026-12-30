@@ -44,6 +44,7 @@ struct ReleasedParameterSpec
     switch (spec.releasedNumericId)
     {
         case 120: // correction strength
+        case 130: // correction resolution
         case 140: // correction range low
         case 150: // correction range high
         case 160: // maximum correction

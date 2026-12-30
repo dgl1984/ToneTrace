@@ -23,6 +23,7 @@ struct SweepSpec
 class SweepTone
 {
 public:
+    void startCaptureFull(int sampleRate) noexcept;
     void stop() noexcept;
     void start(const SweepSpec& spec, int sampleRate) noexcept;
 
@@ -40,6 +41,7 @@ public:
                 float linearGain) noexcept;
 
 private:
+    std::uint64_t repeatGap_ = 0;
     bool active_ = false;
     double phase_ = 0.0;
     double frequencyStart_ = 0.0;
