@@ -324,7 +324,7 @@ Require-Text $processor 'No matching curve is available to export yet.' 'Flat un
 Require-Text $captureHeader 'kStandardCaptureSeconds = 30.0' 'Standard capture duration changed.'
 Require-Text $captureHeader 'kCustomMaximumCaptureSeconds = 60.0' 'Custom Max capture duration changed.'
 Require-Text $capture 'const double gateDb = mode == MatchMode::Voice ? -55.0 : -65.0;' 'Released accepted-audio gate changed.'
-Require-Text $capture 'return validSeconds(sampleRate) >= 0.35 && updateCounter >= 3;' 'Reference readiness rule changed.'
+Require-Text $capture 'return !failed() && validSeconds(sampleRate) >= 0.35 && updateCounter >= 3;' 'Reference readiness rule changed.'
 Require-Text $capture 'workflowStepFromHostValue' 'REAPER/OSARA fractional Workflow behavior must remain explicit.'
 Require-Text $processor 'preserveLiveCapture' 'Same-rate host lifecycle must preserve live capture.'
 $preserveStart = $processor.IndexOf('if (preserveLiveCapture)')
