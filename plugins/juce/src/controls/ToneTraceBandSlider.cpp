@@ -1,4 +1,5 @@
 #include "ToneTraceBandSlider.h"
+#include "ToneTraceFaderScale.h"
 #include "ui/ToneTraceDesignSystem.h"
 
 #include <algorithm>
@@ -29,23 +30,53 @@ ToneTraceBandSlider::ToneTraceBandSlider(std::size_t bandIndex, double frequency
     updateAccessibilityText();
 }
 
-// JUCE retains the individual edit limits. Only the track coordinates
-// share a symmetric scale, including for mouse input.
 double ToneTraceBandSlider::valueToProportionOfLength(double value)
 {
-    return 0.5 + value / (2.0 * scaleDb_);
+    return tonetrace::ui::faderPosition(std::clamp(value, getMinimum(), getMaximum()), getMinimum(), getMaximum());
 }
 
 double ToneTraceBandSlider::proportionOfLengthToValue(double proportion)
 {
-    return std::clamp((2.0 * proportion - 1.0) * scaleDb_, getMinimum(), getMaximum());
+    return tonetrace::ui::faderGain(proportion, getMinimum(), getMaximum());
 }
 
 void ToneTraceBandSlider::paint(juce::Graphics& g)
 {
-    g.setColour(tonetrace::ui::colour::border);
-    g.drawHorizontalLine(juce::roundToInt(getPositionOfValue(0.0)), 0.0f, static_cast<float>(getWidth()));
-    juce::Slider::paint(g);
+    using namespace tonetrace::ui;
+    const float x = getWidth() * 0.5f;
+    const float top = getPositionOfValue(getMaximum());
+    const float bottom = getPositionOfValue(getMinimum());
+    const float zero = getPositionOfValue(0);
+    const float thumb = getPositionOfValue(getValue());
+    g.setColour(colour::grid);
+    g.fillRoundedRectangle(x - 2.f, top - 2.f, 4.f, bottom - top + 4.f, 2.f);
+    g.setColour(colour::border);
+    g.drawHorizontalLine(juce::roundToInt(zero), 0.f, float(getWidth()));
+    if (!outsideRange_)
+    {
+        g.setColour(colour::accent);
+        g.fillRect(x - 2.f, std::min(thumb, zero), 4.f, std::abs(thumb - zero));
+    }
+    const auto drawLimit = [&](double endpoint, float y)
+    {
+        if (std::abs(endpoint) <= limitDb_ + 0.0005) return;
+        g.setColour(colour::warning);
+        if (getWidth() < 68)
+            g.fillRoundedRectangle(x - 18.f, y - 1.5f, 10.f, 3.f, 1.5f);
+        else
+        {
+            const auto text = formatValue(endpoint).upToLastOccurrenceOf(" dB", false, false);
+            g.setFont(juce::FontOptions(12.f));
+            g.drawFittedText(text, 1, juce::roundToInt(y) - 7, getWidth() / 2 - 10, 14,
+                             juce::Justification::centredRight, 1, 0.7f);
+        }
+    };
+    drawLimit(getMaximum(), top);
+    drawLimit(getMinimum(), bottom);
+    g.setColour(outsideRange_ ? colour::border : colour::accentStrong);
+    g.fillRoundedRectangle(x - 8.f, thumb - 5.f, 16.f, 10.f, 3.f);
+    g.setColour(colour::background);
+    g.drawHorizontalLine(juce::roundToInt(thumb), x - 5.f, x + 5.f);
     if (hasKeyboardFocus(true))
     {
         g.setColour(tonetrace::ui::colour::focus);
@@ -68,15 +99,12 @@ void ToneTraceBandSlider::focusLost(juce::Component::FocusChangeType cause)
 }
 
 void ToneTraceBandSlider::setBandIdentity(std::size_t bandIndex, double frequencyHz, juce::Range<double> range,
-                                          double scaleDb)
+                                          double limit)
 {
-    if (scaleDb_ != scaleDb)
-    {
-        scaleDb_ = scaleDb;
-        repaint();
-    }
-    if (bandIndex_ == bandIndex && frequencyHz_ == frequencyHz
+    if (limitDb_ == limit && bandIndex_ == bandIndex && frequencyHz_ == frequencyHz
         && getMinimum() == range.getStart() && getMaximum() == range.getEnd()) return;
+    limitDb_ = limit;
+    repaint();
     bandIndex_ = bandIndex;
     frequencyHz_ = frequencyHz;
     const juce::ScopedValueSetter<bool> guard(syncing_, true);
@@ -93,8 +121,12 @@ void ToneTraceBandSlider::updateAccessibilityText()
         + (outsideRange_ ? ", outside correction range" : "");
     setName(name);
     setTitle(name);
-    setDescription(outsideRange_ ? juce::String("Expand the correction range to edit. N clears the stored trim.")
-                                 : "Editable final correction at " + frequency + ".");
+    auto description = "Editable final correction at " + frequency + ".";
+    if (outsideRange_)
+        description = "Expand the correction range to edit. N clears the stored trim.";
+    else if (getMinimum() < -limitDb_ - 0.0005 || getMaximum() > limitDb_ + 0.0005)
+        description += " Range " + formatValue(getMinimum()) + " to " + formatValue(getMaximum()) + ".";
+    setDescription(description);
     setHelpText("Left and Right move between bands. Up and Down change by 1 dB. Page Up and Page Down change by 6 dB. Home selects the maximum and End selects the minimum. 0 or N neutralizes the band. Enter opens exact value entry. T or F2 toggles Trace Curve.");
 }
 
@@ -148,6 +180,7 @@ void ToneTraceBandSlider::setFrequencyText(const juce::String& text, bool outsid
 {
     if (frequencyText_ == text && outsideRange_ == outsideRange) return;
     outsideRange_ = outsideRange;
+    repaint();
     frequencyText_ = text;
     updateAccessibilityText();
 }

@@ -565,8 +565,8 @@ int main(int argc, char** argv)
         inspectFocusableChildren(view, name, focusManifest, ok);
     }
 
-    // The deepest cut is on the last page. The first page must already
-    // use that scale, and moving the cut inward must move its thumb.
+    // All zero marks line up. The deepest cut uses its own negative half
+    // and retains that endpoint as the thumb moves inward.
     for (const auto& size : sizes)
     {
         ToneTraceProcessor eq;
@@ -608,8 +608,11 @@ int main(int argc, char** argv)
                     const auto pos = y(f->getValue());
                     diagnostics << "SCALE " << name << " zero=" << zero << " +6=" << equal
                                 << " db=" << f->getValue() << " y=" << pos << "\n";
+                    const double lower = step == 0 ? -12 : -48;
+                    const double fraction = expected / (expected < 0 ? -lower : 12);
                     if (std::abs(f->getValue() - expected) > 0.001
-                        || std::abs(pos - (zero + (equal - zero) * expected / 6)) > 0.01) return 3;
+                        || std::abs(f->getMinimum() - lower) > 0.001
+                        || std::abs(pos - (zero + (equal - zero) * fraction * 2)) > 0.01) return 3;
                     if (step == 1)
                     {
                         bottom = pos;

@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "controls/ToneTraceFaderScale.h"
 #include "ToneTraceHostBands.h"
 #include "correction/ToneTraceManualBands.h"
 #include "PluginEditor.h"
@@ -70,7 +71,7 @@ juce::String serializeManualGains(const std::vector<double>& gains)
     return juce::String(text.str());
 }
 
-bool parseManualGains(const juce::String& text, std::vector<double>& gains)
+bool parseManualGains(const juce::String& text, std::vector<double>& gains, double bound = 120.0)
 {
     gains.clear();
     if (text.isEmpty()) return true;
@@ -85,7 +86,7 @@ bool parseManualGains(const juce::String& text, std::vector<double>& gains)
         input.imbue(std::locale::classic());
         double value = 0;
         if (!(input >> value) || !input.eof()
-            || !std::isfinite(value) || value < -120.0 || value > 120.0)
+            || !std::isfinite(value) || value < -bound || value > bound)
             return false;
         gains.push_back(value);
     }
@@ -187,11 +188,11 @@ public:
           range(-240.f, 240.f,
                 [this](float, float, float position) {
                     const auto bounds = limits.load();
-                    return bounds.clipValue((position - 0.5f) * 2.f * extent(bounds, position < 0.5f));
+                    return tonetrace::ui::faderGain(position, bounds.getStart(), bounds.getEnd());
                 },
                 [this](float, float, float db) {
                     const auto bounds = limits.load();
-                    return 0.5f + bounds.clipValue(db) / (2.f * extent(bounds, db < 0));
+                    return tonetrace::ui::faderPosition(bounds.clipValue(db), bounds.getStart(), bounds.getEnd());
                 },
                 [](float, float, float db) { return std::round(db * 1000.f) / 1000.f; }) {}
 
@@ -267,12 +268,6 @@ private:
     static float decode(unsigned request) { return (int(request & 0xfffff) - 240000) / 1000.f; }
     ToneTraceProcessor& processor;
     const int ordinal;
-    // Keep zero centred and the same envelope position per dB when the
-    // learned limit shrinks. Stretch only a side occupied beyond 60 dB.
-    static float extent(juce::Range<float> bounds, bool negative) noexcept
-    {
-        return std::max(60.f, negative ? -bounds.getStart() : bounds.getEnd());
-    }
     static_assert(std::atomic<juce::Range<float>>::is_always_lock_free);
     std::atomic<juce::Range<float>> limits { juce::Range<float>(-60.f, 60.f) };
     const juce::NormalisableRange<float> range;
@@ -1192,6 +1187,20 @@ double ToneTraceProcessor::bandValueDb(std::size_t index) const
     return faderTotalDb(at, settings.manualGains[index]);
 }
 
+void ToneTraceProcessor::FaderExtensions::retain(const ToneTraceBandDisplayState& bands, std::size_t index)
+{
+    const auto range = bands.editRange(index);
+    if (range.getStart() >= -bands.limitDb && range.getEnd() <= bands.limitDb) return;
+    if (low.size() != bands.finalDb.size() || limit != bands.limitDb)
+    {
+        limit = bands.limitDb;
+        low.assign(bands.finalDb.size(), 0);
+        high.assign(bands.finalDb.size(), 0);
+    }
+    low[index] = std::min(low[index], range.getStart());
+    high[index] = std::max(high[index], range.getEnd());
+}
+
 ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
 {
     ToneTraceBandDisplayState state;
@@ -1213,6 +1222,17 @@ ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
         state.frequenciesHz.push_back(hz);
         state.automaticDb.push_back(at.automaticDb);
         state.finalDb.push_back(faderTotalDb(at, settings.manualGains[i]));
+    }
+    state.limits.reserve(count);
+    const std::lock_guard<std::mutex> lock(manualStateMutex_);
+    const bool retained = extensions_.limit == state.limitDb && extensions_.low.size() == count;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const double low = retained ? std::min(-state.limitDb, extensions_.low[i]) : -state.limitDb;
+        const double high = retained ? std::max(state.limitDb, extensions_.high[i]) : state.limitDb;
+        // Respect the maximum stored trim even if Strength has since changed.
+        state.limits.emplace_back(std::min(state.finalDb[i], std::max(low, state.automaticDb[i] - 120.0)),
+                                  std::max(state.finalDb[i], std::min(high, state.automaticDb[i] + 120.0)));
     }
     return state;
 }
@@ -1244,9 +1264,11 @@ juce::Result ToneTraceProcessor::setBandValueDb(std::size_t index, double finalD
         auto edited = sourceBands_;
         tonetrace::jucebridge::editBand(edited, bands.finalDb.size(), index, trim);
         if (edited == sourceBands_) return juce::Result::ok();
+        extensions_.retain(bands, index);
         sourceBands_ = std::move(edited);
     }
     bandParameters_[index]->take(0);
+    bandParameters_[index]->setLimits(bands.editRange(index));
     bandParameters_[index]->publish(desired, true);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
     return juce::Result::ok();
@@ -1616,6 +1638,7 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
         applyModelControls(model, edits);
         {
             const std::lock_guard<std::mutex> guard(manualStateMutex_);
+            extensions_ = {};
             sourceBands_ = edits->sourceBands.empty() ? edits->manualGains : edits->sourceBands;
             importedReference_.reset();
             importedTarget_.reset();
@@ -1689,6 +1712,7 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
     applyModelControls(model, edits);
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        extensions_ = {};
         sourceBands_ = edits && !edits->sourceBands.empty() ? edits->sourceBands
                                                             : candidate.renderSettings.manualGains;
         // Keep the internal pair for Learn Target. One-point FFT metadata
@@ -2058,6 +2082,7 @@ void ToneTraceProcessor::performConfirmedReset()
 
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        extensions_ = {};
         sourceBands_.clear();
         importedReference_.reset();
         importedTarget_.reset();
@@ -2199,6 +2224,7 @@ void ToneTraceProcessor::consumeBandAutomation()
             if (std::abs(*requested - db) >= 0.0005) hostBandRefresh_.store(true);
             if (masked) continue;
             if (std::abs(db - bands.finalDb[i]) < 0.0005) continue;
+            extensions_.retain(bands, i);
             tonetrace::jucebridge::editBand(sourceBands_, bands.finalDb.size(), i,
                 std::clamp(db - bands.automaticDb[i], -120.0, 120.0));
             changed = true;
@@ -2216,6 +2242,12 @@ void ToneTraceProcessor::publishBandValues()
     const bool refresh = hostBandRefresh_.exchange(false);
     if (!bandDisplayDirty_.exchange(false) && !refresh && settings == publishedSettings_) return;
     publishedSettings_ = settings;
+    {
+        const std::lock_guard<std::mutex> guard(manualStateMutex_);
+        if (!extensions_.low.empty() && (extensions_.low.size() != static_cast<std::size_t>(bandCount())
+            || extensions_.limit != (profileActive() ? graphMaximumCorrectionDb() : 60.0)))
+            extensions_ = {};
+    }
     const auto bands = bandDisplayState();
     const int count = static_cast<int>(bands.finalDb.size());
     bool metadata = count != publishedBandCount_;
@@ -2540,6 +2572,10 @@ void ToneTraceProcessor::finishAnalyzeJob(
 
     if (result.accepted)
     {
+        {
+            const std::lock_guard<std::mutex> guard(manualStateMutex_);
+            extensions_ = {};
+        }
         hasProfile_.store(true, std::memory_order_release);
         if (const auto snapshot = correctionController_.snapshotCopy(); snapshot != nullptr)
             tailSeconds_.store(snapshot->renderSettings.durationSeconds, std::memory_order_release);
@@ -2684,6 +2720,12 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
             state.setProperty("soloSelection", juce::String(solo.str()), nullptr);
         }
         const auto count = static_cast<std::size_t>(bandCount());
+        if (extensions_.low.size() == count && extensions_.limit == (profileActive() ? graphMaximumCorrectionDb() : 60.0))
+        {
+            state.setProperty("faderLimit", extensions_.limit, nullptr);
+            state.setProperty("faderLow", serializeManualGains(extensions_.low), nullptr);
+            state.setProperty("faderHigh", serializeManualGains(extensions_.high), nullptr);
+        }
         state.setProperty("manualGains", serializeManualGains(
             tonetrace::jucebridge::projectBands(sourceBands_, count)), nullptr);
         if (!sourceBands_.empty() && count != sourceBands_.size())
@@ -2871,6 +2913,20 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     if (schema == 3 && frozen)
         restoredManualGains = parsedCore.snapshot->renderSettings.manualGains;
 
+    FaderExtensions restoredExtensions;
+    if (state.hasProperty("faderLimit") || state.hasProperty("faderLow") || state.hasProperty("faderHigh"))
+    {
+        auto& e = restoredExtensions;
+        e.limit = static_cast<double>(state.getProperty("faderLimit"));
+        if (!std::isfinite(e.limit) || e.limit < 1 || e.limit > 60
+            || !parseManualGains(state.getProperty("faderLow").toString(), e.low, 240)
+            || !parseManualGains(state.getProperty("faderHigh").toString(), e.high, 240)
+            || e.low.empty() || e.low.size() != restoredManualGains.size() || e.high.size() != e.low.size())
+            return false;
+        for (std::size_t i = 0; i < e.low.size(); ++i)
+            if (e.low[i] > 0 || e.high[i] < 0) return false;
+    }
+
     if (state.hasProperty("sourceBands"))
     {
         std::vector<double> source;
@@ -2968,6 +3024,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
+        extensions_ = std::move(restoredExtensions);
         sourceBands_ = std::move(restoredManualGains);
         peakThresholds_ = thresholds;
         soloSelection_ = restoredSolo;

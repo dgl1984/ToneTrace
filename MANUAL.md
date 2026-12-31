@@ -257,7 +257,9 @@ Range: **-1.0 to +1.0**. Default: **+1.0**.
 - Values between 0 and 1 reduce the match.
 - Negative values reverse the Correction direction.
 
-Negative strength is useful for checking the inverse relationship or for special effects, but normal matching uses positive values. If a match is basically right but feels too strong, reducing Strength is often more useful than rebuilding the capture.
+If the match sounds a bit heavy-handed, try lowering Strength before you start over. Strength changes what Tone Trace learned. It leaves your own adjustments alone.
+
+Suppose the match boosts a band by 12 dB. You pull it down to +8 dB. You've taken 4 dB off that band. Now set Strength to 0.5. The match contributes 6 dB and your 4 dB cut is still there, so the fader reads +2 dB. That's what the curve report describes. **Trace Curve** lets you check how much came from the match and how much you changed.
 
 ### Correction Q / Sharpness
 
@@ -351,11 +353,11 @@ Closely spaced bands show enough frequency detail to tell them apart, both visua
 
 ### Why does a fader sometimes go past Maximum Correction?
 
-**Maximum Correction** limits the learned curve before Strength, Q / Sharpness and your own adjustments. A fader shows the total at its frequency. For example, if a match boosts a band by 18 dB and you pull the fader down to -18 dB, you've made a 36 dB cut. Reverse the match with **Strength** and the learned boost becomes an 18 dB cut. Your 36 dB cut is still there, so the fader now reads -54 dB.
+**Maximum Correction** limits the learned curve before Strength, Q / Sharpness and your own adjustments. The fader shows the total. If the total falls outside the usual range, Tone Trace extends that end of the fader.
 
-All the faders use the same scale, even on different pages. In this example the scale widens to show 54 dB on either side of zero. It stays put while you adjust the bands. To fit the scale to your new settings, leave the Bands pages and come back.
+Say Maximum Correction is 6 dB and a band is already at +12 dB. You can move it from −6 to +12 dB. Pull it down to +8 dB and you can still go back to +12 dB. That range stays with the project. A new match, a different band count or a change to Maximum Correction sets the limits again.
 
-The scale tells you where the faders are. How far you can move one depends on the band. In this example, you can move the fader from -54 to +18 dB. If you move it up to -48 dB, that's as far down as it will go until you change the correction again. **Home** goes to the highest value you can enter and **End** to the lowest. Press **0** or **N** to bring the total to 0 dB.
+**Home** takes you to the upper limit and **End** to the lower one. Press **0** or **N** to bring the band back to 0 dB. Zero stays in the middle. In this example the top half covers 12 dB and the bottom half covers 6 dB. Amber marks the extended end. Check the gain below each fader or the graph when comparing bands with different ranges.
 
 While **Workflow status** says a change is pending, the controls show what you've requested. Wait for the update to finish before judging the sound. With crossed range limits, the last valid graph and audio stay in place until you correct the limits.
 
@@ -695,11 +697,9 @@ Each band has a number and a centre frequency. If the fader reads −3 dB, the v
 
 **Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only the active bands. Some hosts may take time to refresh the list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
 
-**If you tested an earlier 2.1 build** that showed ±240 dB, check any VST3 band envelopes you recorded with it. Those points use a different scale. For example, a point that used to give you −12 dB now gives you −3 dB in Graphic EQ. This change doesn’t alter saved fader settings.
+**Check your envelopes after changing Maximum Correction.** In Graphic EQ the range is −60 to +60 dB. After a match the faders use [the limits for each band](#why-does-a-fader-sometimes-go-past-maximum-correction). VST3 stores fader positions. A point halfway from zero to −18 dB gives you −9 dB. If you change that limit to −6 dB, the same point gives you −3 dB.
 
-In Graphic EQ, you can automate a band from −60 to +60 dB. After a match, Maximum Correction sets the limits. If a band already exceeds a limit, that end of the fader extends to include it. For instance, with an existing −24 dB cut and Maximum Correction at 18 dB, you can move from −24 to +18 dB.
-
-If you lower Maximum Correction from 18 to 6 dB, a −3 dB envelope point still calls for −3 dB. A point beyond the fader’s reach stops at its limit. In VST3, check your envelopes if a learned correction extends past 60 dB on either side. That side of the scale expands to fit it. In CLAP, the host needs to restart processing to refresh the list or limits. Choose your settings before recording automation.
+CLAP sends gains in dB. The host needs to restart processing to refresh the band list or limits. Give it time to catch up before writing automation.
 
 Start captures and searches in the editor. You’ll also find Match Mode, Solo, Lock solo, Trace Curve and the status readouts there. Browsing the host parameter list can’t start a capture or reset the EQ.
 

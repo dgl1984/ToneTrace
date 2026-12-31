@@ -29,7 +29,7 @@ If a narrow cut rings, try fewer bands. Tone Trace keeps the strongest adjustmen
 
 ### See what Tone Trace hears
 
-- The faders share one scale across all the Bands pages. If one band needs more room, zero stays in the middle and equal boosts or cuts line up.
+- Zero stays in the middle of every fader. If a match puts a band beyond its usual limit, you can pull it back and still return to the original setting. Amber marks the extended end.
 - A live spectrum display shows the incoming audio during a search.
 - A separate marker shows where the measured peak falls in relation to the nearest EQ band.
 - Press **F**, enter a frequency and choose **Inspect** to examine it without moving away from the band you're working on.

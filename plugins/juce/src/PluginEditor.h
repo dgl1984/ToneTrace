@@ -199,7 +199,6 @@ private:
     std::unique_ptr<juce::FileChooser> fileChooser_;
 
     juce::Label bandHeading_;
-    double bandScaleDb_ = 0.0, bandLimitDb_ = 0.0;
     std::vector<std::unique_ptr<ToneTraceBandSlider>> bandControls_;
     std::vector<std::unique_ptr<juce::Label>> bandFrequencyLabels_;
     std::vector<std::unique_ptr<juce::Label>> bandValueLabels_;

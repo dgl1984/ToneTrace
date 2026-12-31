@@ -36,14 +36,8 @@ struct ToneTraceBandDisplayState
     bool outsideRange(double hz) const noexcept { return highHz <= lowHz || hz < lowHz || hz > highHz; }
     juce::String frequencyText(std::size_t index) const;
     double limitDb = 60.0;
-    // Extend only the occupied end of an over-limit fader. The other end
-    // stays at its ordinary limit, subject to the stored trim capacity.
-    juce::Range<double> editRange(std::size_t index) const
-    {
-        const double low = std::max(-limitDb, automaticDb[index] - 120.0);
-        const double high = std::min(limitDb, automaticDb[index] + 120.0);
-        return { std::min(low, finalDb[index]), std::max(high, finalDb[index]) };
-    }
+    std::vector<juce::Range<double>> limits;
+    juce::Range<double> editRange(std::size_t index) const { return limits[index]; }
     std::vector<double> frequenciesHz;
     std::vector<double> automaticDb;
     std::vector<double> finalDb;
@@ -381,6 +375,14 @@ private:
     mutable std::mutex manualStateMutex_;
     // Only edits change the source. Resolution changes merely project it.
     std::vector<double> sourceBands_;
+    // Only edits away from an extended endpoint need additional state.
+    struct FaderExtensions
+    {
+        double limit = 0;
+        std::vector<double> low, high;
+        void retain(const ToneTraceBandDisplayState&, std::size_t);
+    };
+    FaderExtensions extensions_; // guarded by manualStateMutex_
     std::optional<tonetrace::SpectrumCapture> importedReference_;
     std::optional<tonetrace::SpectrumCapture> importedTarget_;
 

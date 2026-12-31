@@ -89,7 +89,8 @@ int main()
     if (!near(band.getValue(), -6.234)) return fail("accessible exact band write failed");
     bandValue->setValueAsString("invalid");
     if (!near(band.getValue(), -6.234)) return fail("invalid accessible band write changed value");
-    band.setBandIdentity(0, 1000, { -126.125, 18 }, 127);
+    band.setBandIdentity(0, 1000, { -126.125, 18 }, 18);
+    if (!band.getDescription().contains("-126.125 dB to +18.0 dB")) return fail("extended limits missing from description");
     band.setFromProcessor(-126.125);
     if (bandValue->getCurrentValueAsString() != "-126.125 dB") return fail("extended spoken value");
     band.keyPressed(juce::KeyPress(juce::KeyPress::upKey));
@@ -100,7 +101,7 @@ int main()
     if (!near(band.getValue(), -126.125)) return fail("extended End");
     bandValue->setValueAsString("-90.123 dB");
     if (!near(band.getValue(), -90.123)) return fail("extended exact value");
-    band.setBandIdentity(0, 1000, { -54.1238, 18.3459 }, 55);
+    band.setBandIdentity(0, 1000, { -54.1238, 18.3459 }, 18.3459);
     double endpoint = 0;
     if (!band.parseExactText("-54.124", endpoint) || endpoint != band.getMinimum()
         || !band.parseExactText("+18.346 dB", endpoint) || endpoint != band.getMaximum()

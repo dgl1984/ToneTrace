@@ -27,7 +27,7 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
     void setFrequencyText(const juce::String&, bool outsideRange);
-    void setBandIdentity(std::size_t bandIndex, double frequencyHz, juce::Range<double> range, double scaleDb);
+    void setBandIdentity(std::size_t bandIndex, double frequencyHz, juce::Range<double> range, double limit);
     void setFromProcessor(double valueDb);
     [[nodiscard]] std::size_t bandIndex() const noexcept { return bandIndex_; }
     [[nodiscard]] double frequencyHz() const noexcept { return frequencyHz_; }
@@ -40,7 +40,7 @@ private:
 
     std::size_t bandIndex_ = 0;
     double frequencyHz_ = 1000.0;
-    double scaleDb_ = 18.0;
+    double limitDb_ = 18.0;
     bool syncing_ = false;
     juce::String frequencyText_;
     bool outsideRange_ = false;

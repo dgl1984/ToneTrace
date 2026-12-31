@@ -100,6 +100,51 @@ void testCorrectionAgreement()
     }
     for (int sign : { 1, -1 })
     {
+        ToneTraceProcessor eq;
+        eq.prepareToPlay(48000, 256);
+        auto learned = flatFrozenModel();
+        for (auto& node : learned.nodes) node.gainDb = 12 * sign;
+        require(eq.importModel(learned).ok, "strength example import");
+        require(eq.setBandValueDb(16, 8 * sign).wasOk(), "strength example edit");
+        eq.setContinuousFromUi(kCorrectionStrengthIndex, 0.5);
+        waitForCorrection(eq);
+        check(near(eq.bandValueDb(16), 2 * sign, 0.001), "Strength must retain the signed manual adjustment");
+
+        CorrectionEdits edits;
+        edits.maximumCorrectionDb = 6;
+        edits.manualGains.assign(30, 0);
+        edits.manualGains[16] = 6 * sign;
+        require(eq.importModel(learned, &edits).ok, "asymmetric fixture");
+        waitForCorrection(eq);
+        check(near(eq.bandValueDb(16), 12 * sign, 0.001), "extended initial gain");
+        require(eq.setBandValueDb(16, 8 * sign).wasOk(), "inward edit");
+        waitForCorrection(eq);
+        juce::MemoryBlock state;
+        eq.getStateInformation(state);
+        ToneTraceProcessor recalled;
+        require(recalled.restoreState(state.getData(), int(state.getSize())), "restore retained endpoints");
+        recalled.prepareToPlay(48000, 256);
+        waitForCorrection(recalled);
+        for (auto* instance : { &eq, &recalled })
+        {
+            auto& host = dynamic_cast<juce::RangedAudioParameter&>(*instance->getParameters()[27]);
+            const float end = sign > 0 ? 1.f : 0.f;
+            check(near(host.convertFrom0to1(end), 12 * sign, 0.001)
+                  && near(host.convertFrom0to1(1 - end), -6 * sign, 0.001), "retained host limits");
+            host.setValueNotifyingHost(0.5f);
+            waitForCorrection(*instance);
+            check(near(instance->bandValueDb(16), 0, 0.001), "centre did not neutralize");
+            host.setValueNotifyingHost(end);
+            waitForCorrection(*instance);
+            check(near(instance->bandValueDb(16), 12 * sign, 0.001), "host cannot return to original limit");
+            require(instance->neutralizeBand(16).wasOk(), "clear before changing limit");
+            instance->setContinuousFromUi(kMaximumCorrectionIndex, 9);
+            waitForCorrection(*instance);
+            check(near(host.convertFrom0to1(end), 9 * sign, 0.001), "stale extension after limit change");
+        }
+    }
+    for (int sign : { 1, -1 })
+    {
         ToneTraceProcessor p;
         p.prepareToPlay(48000, 256);
         auto model = flatFrozenModel();
@@ -153,7 +198,9 @@ void testCorrectionAgreement()
             const auto range = p.bandDisplayState().editRange(1);
             check(near(hostBand.convertFrom0to1(0), range.getStart(), 0.0005)
                   && near(hostBand.convertFrom0to1(1), range.getEnd(), 0.0005)
-                  && near(hostBand.convertFrom0to1(0.475f), -3, 0.0005), "learned host range or dB position");
+                  && near(hostBand.convertFrom0to1(0.25f), range.getStart() / 2, 0.0005)
+                  && near(hostBand.convertFrom0to1(0.75f), range.getEnd() / 2, 0.0005)
+                  && near(hostBand.convertFrom0to1(0.5f), 0), "learned host range or dB position");
             check(near(range.getStart(), sign > 0 ? -54 : -18)
                   && near(range.getEnd(), sign > 0 ? 18 : 54), "expanded fader end");
             check(describeEq(model, p.graphRenderSettings(), 18).find("54.00 dB") != std::string::npos,
@@ -166,8 +213,10 @@ void testCorrectionAgreement()
                 {
                     ++mapped;
                     check(near(fader->valueToProportionOfLength(0), 0.5), "zero alignment");
-                    check(near(fader->valueToProportionOfLength(9), 0.5 + 9.0 / 108), "equal dB alignment");
-                    check(near(fader->proportionOfLengthToValue(0.5 + 9.0 / 108), 9), "mouse scale");
+                    check(near(fader->valueToProportionOfLength(fader->getMinimum()), 0)
+                          && near(fader->valueToProportionOfLength(fader->getMaximum()), 1), "full travel");
+                    check(near(fader->proportionOfLengthToValue(0.25), fader->getMinimum() / 2)
+                          && near(fader->proportionOfLengthToValue(0.75), fader->getMaximum() / 2), "mouse scale");
                 }
             check(mapped == 3, "missing fader geometry");
             editor.keyPressed(juce::KeyPress('T'));

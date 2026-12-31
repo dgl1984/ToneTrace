@@ -1638,7 +1638,6 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
 {
     const int resolution = processor_.bandCount();
     if (resolution == lastResolution_) return false;
-    bandScaleDb_ = 0.0;
     const bool cancelDraft = bandExactTarget_ && exactEditor_;
     std::size_t focusedBand = cancelDraft ? bandExactTarget_->bandIndex() : 0;
     const int oldResolution = lastResolution_;
@@ -1710,34 +1709,31 @@ bool ToneTraceEditor::rebuildViewPages(bool preserveFocus)
 void ToneTraceEditor::updateBandControls()
 {
     const auto bands = processor_.bandDisplayState();
-    // Keep the scale across pages and inward edits. Refit on returning
-    // to Bands, a resolution change or a new Maximum Correction.
-    double scale = bands.limitDb;
-    for (const double db : bands.finalDb)
-        scale = std::max(scale, std::abs(db));
-    if (bandLimitDb_ != bands.limitDb || scale > bandScaleDb_)
-    {
-        bandLimitDb_ = bands.limitDb;
-        bandScaleDb_ = scale;
-        const auto label = juce::String(bandScaleDb_, 3).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
-        bandHeading_.setText("Editable correction bands   |   Scale +/-" + label + " dB",
-                             juce::dontSendNotification);
-    }
+    const auto limit = juce::String(bands.limitDb, 3).trimCharactersAtEnd("0").trimCharactersAtEnd(".");
+    bool extended = false;
     const auto count = std::min({ bandControls_.size(), bands.frequenciesHz.size(), bands.finalDb.size() });
     for (std::size_t i = 0; i < count; ++i)
     {
         auto& slider = *bandControls_[i];
         if (!slider.isVisible() && &slider != bandExactTarget_) continue;
         const double frequencyHz = bands.frequenciesHz[i];
-        slider.setBandIdentity(i, frequencyHz, bands.editRange(i), bandScaleDb_);
+        const auto range = bands.editRange(i);
+        extended |= range.getStart() < -bands.limitDb - 0.0005 || range.getEnd() > bands.limitDb + 0.0005;
+        slider.setBandIdentity(i, frequencyHz, range, bands.limitDb);
         slider.setFromProcessor(bands.finalDb[i]);
         if (&slider == bandExactTarget_) syncExactValue(slider.formatValue(bands.finalDb[i]));
         const auto frequencyText = bands.frequencyText(i);
         const bool outside = bands.outsideRange(frequencyHz);
         slider.setFrequencyText(frequencyText, outside);
-        bandFrequencyLabels_[i]->setText(frequencyText, juce::dontSendNotification);
-        bandValueLabels_[i]->setText(outside ? juce::String("Out of range") : slider.formatValue(bands.finalDb[i]), juce::dontSendNotification);
+        // Compact the visible unit only. The accessible name keeps the
+        // full frequency and unit even on the narrowest ten-band page.
+        const auto label = frequencyText.replace(" kHz", "k").replace(" Hz", "");
+        bandFrequencyLabels_[i]->setText(label, juce::dontSendNotification);
+        bandValueLabels_[i]->setText(outside ? juce::String("Outside") : slider.formatValue(bands.finalDb[i]).upToLastOccurrenceOf(" dB", false, false),
+                                     juce::dontSendNotification);
     }
+    bandHeading_.setText("Frequency (Hz)    |    Gain (dB)    |    Range " + juce::String::charToString(0x00b1) + limit + " dB"
+        + (extended ? "    |    Amber marks an extended limit" : ""), juce::dontSendNotification);
 }
 
 void ToneTraceEditor::auditionBand(int index)
@@ -1809,7 +1805,6 @@ void ToneTraceEditor::handlePageChanged(int pageIndex, bool userInitiated)
 {
     updatePageVisibility();
     if (pageIndex >= 2) updateBandControls();
-    else bandScaleDb_ = 0.0;
     if (userInitiated || pageIndex != errorPage_) clearExactEntryError();
     updateStatusField();
     repaint();
