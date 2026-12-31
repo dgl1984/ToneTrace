@@ -184,7 +184,12 @@ int main(int argc, char** argv) {
                 const auto expected = i < 11 ? correction[i] : band ? 1001 + i - 11 : i == 41 ? 240u : 250u;
                 require(info.id == expected, "CLAP parameter ID/order changed");
                 require(!(info.flags & CLAP_PARAM_IS_HIDDEN), "inactive band enumerated");
-                if (band) require(info.min_value == -60 && info.max_value == 60, "incorrect manual range");
+                if (band) {
+                    require(info.min_value == -60 && info.max_value == 60, "incorrect manual range");
+                    const auto prefix = "Band " + std::to_string(i - 10) + " gain, ";
+                    require(std::string(info.name).find(prefix) == 0 && std::strstr(info.name, "Hz"),
+                            "CLAP band gain label");
+                }
                 require((info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0, "CLAP automation flag");
                 const auto first = band ? (i - 11) / 10 * 10 + 1 : 0;
                 const std::string group = i < 11 ? "Correction" : band
@@ -219,7 +224,7 @@ int main(int argc, char** argv) {
                         && band.id == 240, "Options did not follow last active band");
                 parameter(instance, params, 130, 60.0);
                 require(params->count(instance.p) == 73 && params->get_info(instance.p, 61, &band)
-                        && band.id == 1051 && std::strstr(band.name, "Hz"), "missing Band 51 frequency");
+                        && band.id == 1051 && std::strstr(band.name, "Band 51 gain, ") && std::strstr(band.name, "Hz"), "missing Band 51 frequency");
                 parameter(instance, params, 130, 30.0);
                 parameter(instance, params, 1024, -3.141);
                 parameter(instance, params, 280, 0.0);

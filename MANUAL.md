@@ -693,7 +693,7 @@ Host undo and autosave state requests do not intentionally interrupt a live capt
 
 The parameter list starts with **Correction**, followed by the bands in groups of ten. **Options** contains **Tone Notifications** and **Confidence Tone Volume**. Your host decides how to present these groups and its bypass control.
 
-Each band has a number and a centre frequency. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
+If you hear “Band 2 gain, 25.4 Hz, −3 dB”, you’re adjusting the gain. The frequency tells you which part of the sound you’re changing. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
 
 **Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only the active bands. Some hosts may take time to refresh the list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
 

@@ -1111,7 +1111,8 @@ void testBandAutomation()
             && near(b.convertFrom0to1(b.getValueForText("-80 dB")), -60), "manual automation limits");
     const auto id = b.paramID;
     const auto label = b.getName(128);
-    require(label.startsWith("Band 17, ") && label.contains("Hz"), "band frequency missing");
+    require(label.startsWith("Band 17 gain, ") && label.endsWith("Hz")
+            && b.getName(8) == "Band 17" && b.getName(14) == "Band 17 gain", "band automation label");
     require(!band(31).isAutomatable() && band(30).isAutomatable(), "inactive band exposed");
     const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(150); };
     b.setValueNotifyingHost(b.convertTo0to1(-3.141f));

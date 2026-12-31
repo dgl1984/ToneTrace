@@ -180,7 +180,7 @@ class ToneTraceProcessor::BandParameter final : public juce::RangedAudioParamete
 public:
     BandParameter(ToneTraceProcessor& owner, int number)
         : RangedAudioParameter(juce::ParameterID { "bandGain" + juce::String(number), 1 },
-                               "Band " + juce::String(number),
+                               "Band " + juce::String(number) + " gain",
                                juce::AudioProcessorParameterWithIDAttributes().withLabel("dB")),
           processor(owner), ordinal(number),
           // Storage bounds cover learned correction plus trim. The adapters
@@ -208,10 +208,11 @@ public:
     bool isAutomatable() const override { return ordinal <= processor.bandCount(); }
     juce::String getName(int length) const override
     {
-        const auto prefix = "Band " + juce::String(ordinal);
-        if (length <= 8) return prefix.substring(0, length);
+        const auto& prefix = name;
+        if (length < prefix.length()) return ("Band " + juce::String(ordinal)).substring(0, length);
         const juce::SpinLock::ScopedLockType lock(nameLock);
-        return (frequency.isEmpty() ? prefix : prefix + ", " + frequency).substring(0, length);
+        return frequency.isEmpty() || prefix.length() + 2 + frequency.length() > length
+            ? prefix : prefix + ", " + frequency;
     }
     bool setFrequency(const juce::String& text)
     {
