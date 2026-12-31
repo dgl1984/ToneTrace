@@ -151,6 +151,9 @@ void testCorrectionAgreement()
             check(near(hostBand.convertFrom0to1(hostBand.getValue()), p.bandValueDb(1), 0.0005),
                   "automation does not reflect the learned total");
             const auto range = p.bandDisplayState().editRange(1);
+            check(near(hostBand.convertFrom0to1(0), range.getStart(), 0.0005)
+                  && near(hostBand.convertFrom0to1(1), range.getEnd(), 0.0005)
+                  && near(hostBand.convertFrom0to1(0.475f), -3, 0.0005), "learned host range or dB position");
             check(near(range.getStart(), sign > 0 ? -54 : -18)
                   && near(range.getEnd(), sign > 0 ? 18 : 54), "expanded fader end");
             check(describeEq(model, p.graphRenderSettings(), 18).find("54.00 dB") != std::string::npos,

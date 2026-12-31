@@ -693,7 +693,13 @@ The parameter list starts with **Correction**, followed by the bands in groups o
 
 Each band has a number and a centre frequency. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
 
-**Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace asks the host to hide inactive bands. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
+**Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only the active bands. Some hosts may take time to refresh the list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
+
+**If you tested an earlier 2.1 build** that showed ±240 dB, check any VST3 band envelopes you recorded with it. Those points use a different scale. For example, a point that used to give you −12 dB now gives you −3 dB in Graphic EQ. This change doesn’t alter saved fader settings.
+
+In Graphic EQ, you can automate a band from −60 to +60 dB. After a match, Maximum Correction sets the limits. If a band already exceeds a limit, that end of the fader extends to include it. For instance, with an existing −24 dB cut and Maximum Correction at 18 dB, you can move from −24 to +18 dB.
+
+If you lower Maximum Correction from 18 to 6 dB, a −3 dB envelope point still calls for −3 dB. A point beyond the fader’s reach stops at its limit. In VST3, check your envelopes if a learned correction extends past 60 dB on either side. That side of the scale expands to fit it. In CLAP, the host needs to restart processing to refresh the list or limits. Choose your settings before recording automation.
 
 Start captures and searches in the editor. You’ll also find Match Mode, Solo, Lock solo, Trace Curve and the status readouts there. Browsing the host parameter list can’t start a capture or reset the EQ.
 

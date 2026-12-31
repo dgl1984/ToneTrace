@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "ToneTraceHostBands.h"
 #include "correction/ToneTraceManualBands.h"
 #include "PluginEditor.h"
 #include "ui/ToneTraceBandPageLayout.h"
@@ -172,7 +173,7 @@ juce::String ToneTraceBandDisplayState::frequencyText(std::size_t i) const
 }
 
 // Stable slots avoid rebuilding the host's parameter tree during playback.
-// The wrappers hide unused slots. Only the control thread edits the EQ grid.
+// The wrappers enumerate active slots. Only the control thread edits the EQ grid.
 class ToneTraceProcessor::BandParameter final : public juce::RangedAudioParameter
 {
 public:
@@ -180,7 +181,26 @@ public:
         : RangedAudioParameter(juce::ParameterID { "bandGain" + juce::String(number), 1 },
                                "Band " + juce::String(number),
                                juce::AudioProcessorParameterWithIDAttributes().withLabel("dB")),
-          processor(owner), ordinal(number) {}
+          processor(owner), ordinal(number),
+          // Storage bounds cover learned correction plus trim. The adapters
+          // expose only editLimits(), never these storage bounds.
+          range(-240.f, 240.f,
+                [this](float, float, float position) {
+                    const auto bounds = limits.load();
+                    return bounds.clipValue((position - 0.5f) * 2.f * extent(bounds, position < 0.5f));
+                },
+                [this](float, float, float db) {
+                    const auto bounds = limits.load();
+                    return 0.5f + bounds.clipValue(db) / (2.f * extent(bounds, db < 0));
+                },
+                [](float, float, float db) { return std::round(db * 1000.f) / 1000.f; }) {}
+
+    juce::Range<float> editLimits() const noexcept { return limits.load(); }
+    bool setLimits(juce::Range<double> bounds)
+    {
+        const juce::Range<float> next(float(bounds.getStart()), float(bounds.getEnd()));
+        return limits.exchange(next) != next;
+    }
 
     const juce::NormalisableRange<float>& getNormalisableRange() const override { return range; }
     float getDefaultValue() const override { return 0.5f; }
@@ -247,13 +267,30 @@ private:
     static float decode(unsigned request) { return (int(request & 0xfffff) - 240000) / 1000.f; }
     ToneTraceProcessor& processor;
     const int ordinal;
-    // Automatic correction (including sharpness) plus up to 120 dB of trim.
-    const juce::NormalisableRange<float> range { -240.f, 240.f, 0.001f };
+    // Keep zero centred and the same envelope position per dB when the
+    // learned limit shrinks. Stretch only a side occupied beyond 60 dB.
+    static float extent(juce::Range<float> bounds, bool negative) noexcept
+    {
+        return std::max(60.f, negative ? -bounds.getStart() : bounds.getEnd());
+    }
+    static_assert(std::atomic<juce::Range<float>>::is_always_lock_free);
+    std::atomic<juce::Range<float>> limits { juce::Range<float>(-60.f, 60.f) };
+    const juce::NormalisableRange<float> range;
     std::atomic<float> value { 0.5f };
     std::atomic<unsigned> pending { 0 };
     mutable juce::SpinLock nameLock;
     juce::String frequency;
 };
+
+ToneTraceHostBands toneTraceHostBands(const juce::AudioProcessor& processor)
+{
+    return { static_cast<const ToneTraceProcessor&>(processor).bandCount() };
+}
+
+juce::Range<float> toneTraceBandLimits(const juce::AudioProcessorParameter& parameter)
+{
+    return static_cast<const ToneTraceProcessor::BandParameter&>(parameter).editLimits();
+}
 
 juce::String toneTraceGroupName(const juce::AudioProcessorParameterGroup& group)
 {
@@ -2186,6 +2223,7 @@ void ToneTraceProcessor::publishBandValues()
     for (int i = 0; i < std::max(count, publishedBandCount_); ++i)
     {
         auto& band = *bandParameters_[i];
+        metadata |= band.setLimits(i < count ? bands.editRange(i) : juce::Range<double>(-60, 60));
         metadata |= band.setFrequency(i < count ? bands.frequencyText(i) : juce::String());
         values |= band.publish(i < count ? bands.finalDb[i] : 0.0, false);
     }
@@ -2961,7 +2999,12 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     // The host can query values synchronously inside state restoration.
     const auto restoredBands = bandDisplayState();
     for (std::size_t i = 0; i < bandParameters_.size(); ++i)
-        bandParameters_[i]->publish(i < restoredBands.finalDb.size() ? restoredBands.finalDb[i] : 0.0, false);
+    {
+        const bool active = i < restoredBands.finalDb.size();
+        bandParameters_[i]->setLimits(active ? restoredBands.editRange(i) : juce::Range<double>(-60, 60));
+        bandParameters_[i]->setFrequency(active ? restoredBands.frequencyText(i) : juce::String());
+        bandParameters_[i]->publish(active ? restoredBands.finalDb[i] : 0.0, false);
+    }
     sendChangeMessage();
     return true;
 }

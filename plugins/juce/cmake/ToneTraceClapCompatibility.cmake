@@ -22,10 +22,10 @@ function(tonetrace_patch_clap before after)
   set(wrapper "${wrapper}" PARENT_SCOPE)
 endfunction()
 tonetrace_patch_clap("#include <clap-juce-extensions/clap-juce-extensions.h>"
-  "#include <clap-juce-extensions/clap-juce-extensions.h>\n#include \"ToneTraceProductCatalog.h\"\nbool toneTraceRestoreClapState(juce::AudioProcessor&, const void*, int);\nvoid toneTraceFinishClapFlush(juce::AudioProcessor&);\njuce::String toneTraceGroupName(const juce::AudioProcessorParameterGroup&);")
+  "#include <clap-juce-extensions/clap-juce-extensions.h>\n#include \"ToneTraceProductCatalog.h\"\nbool toneTraceRestoreClapState(juce::AudioProcessor&, const void*, int);\nvoid toneTraceFinishClapFlush(juce::AudioProcessor&);\n#include \"ToneTraceHostBands.h\"")
 tonetrace_patch_clap("group = parameterGroup->getName();" "group = toneTraceGroupName(*parameterGroup);")
 tonetrace_patch_clap("void deactivate() noexcept override\n    {\n        processor->releaseResources();"
-  "void deactivate() noexcept override\n    {\n        toneTraceFinishClapFlush(*processor);\n        processor->releaseResources();")
+  "void deactivate() noexcept override\n    {\n        toneTraceFinishClapFlush(*processor);\n        processor->releaseResources();\n        if (restartPending) refreshBands(true);")
 # An inactive flush runs on the main thread. Commit the entire batch before
 # hosts query values or save state. Active flushes must remain lock-free.
 tonetrace_patch_clap("    }\n\n    void pushUIQueueToOutputEvents(const clap_output_events_t *ov)"
@@ -43,10 +43,67 @@ tonetrace_patch_clap("auto pbi = paramPtrByClapID[paramId];\n        value = (do
   "for (const auto& control : tonetrace::product::kImplementedContinuousControls)\n            if (control.parameter->releasedNumericId == paramId)\n            {\n                if (size == 0 || !std::isfinite(value)) return false;\n                const auto text = tonetrace::product::formatContinuous(control, value, true);\n                snprintf(display, size, \"%s\", text.c_str());\n                return true;\n            }\n        auto pbi = paramPtrByClapID[paramId];\n        value = (double)getNormalisedParameterValue(pbi, (float)value);")
 tonetrace_patch_clap("auto pbi = paramPtrByClapID[paramId];\n        *value = (double)getUnNormalisedParameterValue("
   "for (const auto& control : tonetrace::product::kImplementedContinuousControls)\n            if (control.parameter->releasedNumericId == paramId)\n                return tonetrace::product::parseContinuous(control, display, *value);\n        auto pbi = paramPtrByClapID[paramId];\n        *value = (double)getUnNormalisedParameterValue(")
-# Visibility can change during playback. Adding/removing CLAP parameters
-# would require deactivating the plug-in and invalidating all its cookies.
+# The public CLAP list stays fixed while active. Changes in count or bounds
+# require a full rescan after deactivation. Names alone use an info rescan.
 tonetrace_patch_clap("if (paramVariant.processorParam->isAutomatable())"
-  "if (paramID == 260) info->flags |= CLAP_PARAM_IS_BYPASS;\n        const bool active = paramVariant.processorParam->isAutomatable();\n        if (!active) info->flags |= CLAP_PARAM_IS_HIDDEN;\n        if (active || (paramID >= 1001 && paramID <= 1120))")
+  "if (paramID == 260) info->flags |= CLAP_PARAM_IS_BYPASS;\n        if (paramVariant.processorParam->isAutomatable() || (paramID >= 1001 && paramID <= 1120))")
+tonetrace_patch_clap("            clapIDByParamPtr[juceParam] = clapID;\n        }"
+  "            clapIDByParamPtr[juceParam] = clapID;\n        }\n        publishedBands = readBands();")
+tonetrace_patch_clap("    uint32_t paramsCount() const noexcept override { return (uint32_t)allClapIDs.size(); }"
+[=[    struct BandList
+    {
+        ToneTraceHostBands bank;
+        std::array<juce::Range<float>, ToneTraceHostBands::capacity> bounds {};
+    };
+    BandList publishedBands;
+    bool restartPending = false;
+
+    BandList readBands() const
+    {
+        BandList next;
+        next.bank = toneTraceHostBands(*processor);
+        for (int i = 0; i < next.bank.count; ++i)
+            next.bounds[i] = toneTraceBandLimits(*paramPtrByClapID.at(1001u + i).processorParam);
+        return next;
+    }
+
+    void refreshBands(bool deactivating = false)
+    {
+        const auto next = readBands();
+        const bool changed = next.bank.count != publishedBands.bank.count || next.bounds != publishedBands.bounds;
+        if (changed && isActive() && !deactivating)
+        {
+            if (!restartPending)
+            {
+                restartPending = true;
+                _host.requestRestart();
+            }
+            return;
+        }
+        restartPending = false;
+        publishedBands = next;
+        if (_host.canUseParams())
+            _host.paramsRescan(changed ? CLAP_PARAM_RESCAN_ALL :
+                CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT | CLAP_PARAM_RESCAN_INFO);
+    }
+
+    uint32_t paramsCount() const noexcept override
+    {
+        return (uint32_t)allClapIDs.size() - publishedBands.bank.omitted();
+    }]=])
+tonetrace_patch_clap("        const auto paramID = clapIdFromParameterIndex((int)paramIndex);"
+  "        if (paramIndex >= paramsCount()) return false;\n        const auto paramID = clapIdFromParameterIndex(publishedBands.bank.internalIndex((int)paramIndex));")
+tonetrace_patch_clap("        info->cookie = const_cast<JUCEParameterVariant *>(&paramVariant);"
+[=[        if (paramID >= 1001 && paramID <= 1120)
+        {
+            const auto bounds = publishedBands.bounds[paramID - 1001];
+            info->min_value = bounds.getStart();
+            info->max_value = bounds.getEnd();
+            info->default_value = bounds.clipValue(0.f);
+        }
+        info->cookie = const_cast<JUCEParameterVariant *>(&paramVariant);]=])
+tonetrace_patch_clap("                if (_host.canUseParams())\n                    _host.paramsRescan(CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_TEXT |\n                                       CLAP_PARAM_RESCAN_INFO);"
+  "                refreshBands();")
 if(APPLE)
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ToneTraceClapWrapper.mm" "${wrapper}")
   set_property(TARGET clap_juce_sources PROPERTY INTERFACE_SOURCES "${CMAKE_CURRENT_BINARY_DIR}/ToneTraceClapWrapper.mm")

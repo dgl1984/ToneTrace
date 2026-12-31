@@ -282,6 +282,7 @@ private:
     std::unique_ptr<juce::AudioParameterChoice> matchMode_;
     std::array<juce::AudioParameterBool*, tonetrace::product::kImplementedToggleControls.size()>
         toggleParameters_ {};
+    friend juce::Range<float> toneTraceBandLimits(const juce::AudioProcessorParameter&);
     class BandParameter;
     std::array<BandParameter*, 120> bandParameters_ {};
     std::mutex bandCommitMutex_; // control thread and project save only

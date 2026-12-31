@@ -1107,6 +1107,8 @@ void testBandAutomation()
         return dynamic_cast<juce::RangedAudioParameter&>(*parameters[10 + number]);
     };
     auto& b = band(17);
+    require(near(b.convertFrom0to1(0), -60) && near(b.convertFrom0to1(1), 60)
+            && near(b.convertFrom0to1(b.getValueForText("-80 dB")), -60), "manual automation limits");
     const auto id = b.paramID;
     const auto label = b.getName(128);
     require(label.startsWith("Band 17, ") && label.contains("Hz"), "band frequency missing");

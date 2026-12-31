@@ -9,6 +9,8 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
+#include <thread>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -43,15 +45,22 @@ void* findSymbol(Library library, const char* name) { return dlsym(library, name
 void closeLibrary(Library library) { dlclose(library); }
 #endif
 
-struct HostData { bool audio = false; std::atomic<bool> callback {false}; };
+struct HostData { int restarts = 0, rescans = 0; bool audio = false; std::atomic<bool> callback {false}; };
 HostData& data(const clap_host_t* h) { return *static_cast<HostData*>(h->host_data); }
 bool CLAP_ABI mainThread(const clap_host_t*) { return true; }
 bool CLAP_ABI audioThread(const clap_host_t* h) { return data(h).audio; }
 const clap_host_thread_check_t threadCheck {mainThread, audioThread};
+void CLAP_ABI rescan(const clap_host_t* host, clap_param_rescan_flags flags) {
+    if (flags & CLAP_PARAM_RESCAN_ALL) ++data(host).rescans;
+}
+void CLAP_ABI clear(const clap_host_t*, clap_id, clap_param_clear_flags) {}
+void CLAP_ABI flush(const clap_host_t*) {}
+const clap_host_params_t hostParams {rescan, clear, flush};
 const void* CLAP_ABI extension(const clap_host_t*, const char* id) {
+    if (std::strcmp(id, CLAP_EXT_PARAMS) == 0) return &hostParams;
     return std::strcmp(id, CLAP_EXT_THREAD_CHECK) == 0 ? &threadCheck : nullptr;
 }
-void CLAP_ABI request(const clap_host_t*) {}
+void CLAP_ABI request(const clap_host_t* host) { ++data(host).restarts; }
 void CLAP_ABI callback(const clap_host_t* h) { data(h).callback.store(true); }
 uint32_t CLAP_ABI emptySize(const clap_input_events_t*) { return 0; }
 const clap_event_header_t* CLAP_ABI emptyGet(const clap_input_events_t*, uint32_t) { return nullptr; }
@@ -162,7 +171,7 @@ int main(int argc, char** argv) {
             require(params != nullptr && state != nullptr, "params or state extension missing");
 
             const auto paramCount = params->count(instance.p);
-            require(paramCount == 133, "unexpected parameter count");
+            require(paramCount == 43, "unexpected parameter count");
             constexpr clap_id correction[] = {160,170,120,130,140,150,190,180,280,270,260};
             clap_id gainId = CLAP_INVALID_ID;
             clap_id strengthId = CLAP_INVALID_ID;
@@ -171,11 +180,11 @@ int main(int argc, char** argv) {
             for (uint32_t i = 0; i < paramCount; ++i) {
                 clap_param_info_t info {};
                 require(params->get_info(instance.p, i, &info), "param info failed");
-                const bool band = i >= 11 && i < 131;
-                const auto expected = i < 11 ? correction[i] : band ? 1001 + i - 11 : i == 131 ? 240u : 250u;
+                const bool band = i >= 11 && i < 41;
+                const auto expected = i < 11 ? correction[i] : band ? 1001 + i - 11 : i == 41 ? 240u : 250u;
                 require(info.id == expected, "CLAP parameter ID/order changed");
-                const bool hidden = band && i >= 41;
-                require(bool(info.flags & CLAP_PARAM_IS_HIDDEN) == hidden, "inactive band visibility");
+                require(!(info.flags & CLAP_PARAM_IS_HIDDEN), "inactive band enumerated");
+                if (band) require(info.min_value == -60 && info.max_value == 60, "incorrect manual range");
                 require((info.flags & CLAP_PARAM_IS_AUTOMATABLE) != 0, "CLAP automation flag");
                 const auto first = band ? (i - 11) / 10 * 10 + 1 : 0;
                 const std::string group = i < 11 ? "Correction" : band
@@ -206,8 +215,12 @@ int main(int argc, char** argv) {
                         && !(band.flags & CLAP_PARAM_IS_HIDDEN), "CLAP resolution did not reveal band");
                 require(std::string(band.module) == "Bands 31-31", "wrong partial page title");
                 parameter(instance, params, 130, 30.0);
-                require(params->get_info(instance.p, 41, &band) && (band.flags & CLAP_PARAM_IS_HIDDEN),
-                        "CLAP resolution did not hide band");
+                require(params->count(instance.p) == 43 && params->get_info(instance.p, 41, &band)
+                        && band.id == 240, "Options did not follow last active band");
+                parameter(instance, params, 130, 60.0);
+                require(params->count(instance.p) == 73 && params->get_info(instance.p, 61, &band)
+                        && band.id == 1051 && std::strstr(band.name, "Hz"), "missing Band 51 frequency");
+                parameter(instance, params, 130, 30.0);
                 parameter(instance, params, 1024, -3.141);
                 parameter(instance, params, 280, 0.0);
                 parameter(instance, params, gainId, 3.0);
@@ -262,7 +275,31 @@ int main(int argc, char** argv) {
             }
 
             instance.p->stop_processing(instance.p); instance.processing = false; hostData.audio = false;
+            const int previousScans = hostData.rescans;
+            if (pass == 0) {
+                const int previousRestarts = hostData.restarts;
+                hostData.audio = true;
+                parameter(instance, params, 130, 60.0);
+                hostData.audio = false;
+#ifdef _WIN32
+                for (int attempt = 0; attempt < 100 && hostData.restarts == previousRestarts; ++attempt) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    drain(instance);
+                }
+                require(hostData.restarts == previousRestarts + 1, "missing CLAP restart request");
+#endif
+                require(params->count(instance.p) == 43 && hostData.rescans == previousScans,
+                        "CLAP parameter bank changed before deactivation");
+            }
             instance.p->deactivate(instance.p); instance.active = false; drain(instance);
+            if (pass == 0) {
+                require(params->count(instance.p) == 73 && hostData.rescans == previousScans + 1,
+                        "CLAP rescan did not publish the new bank");
+                parameter(instance, params, 1060, -80);
+                double db = 0;
+                require(params->get_value(instance.p, 1060, &db) && std::abs(db + 60) < 0.0005,
+                        "CLAP retained an out-of-range cut");
+            }
         }
 
         entry->deinit(); initialized = false; closeLibrary(library); library = nullptr;
