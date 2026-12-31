@@ -83,7 +83,7 @@ Routine headroom and transparent peak control remain the user's responsibility.
 
 ## Binding accessible workflow
 
-The editor owns workflow commands and status. Correction controls, fixed groups of ten ordinal band IDs and tone options form the host parameter tree. Both adapters enumerate only active bands while keeping internal IDs stable. VST3 and the editor map each half of the fader to its own endpoint. The centre is 0 dB. The processor retains extended endpoints across inward edits and saves them with project state. CLAP uses dB and requests a restart before changing an active parameter list or its bounds. Host band writes are coalesced on the control timer before the existing background rebuild. The stored source grid remains authoritative for project recall.
+The editor owns workflow commands and status. Correction controls, fixed groups of ten ordinal band IDs and tone options form the host parameter tree. Both adapters enumerate only active bands while keeping internal IDs stable. VST3 keeps all twelve band groups available from startup because a host may cache the group tree before restoring the project. Only active parameters appear in those groups. VST3 and the editor map each half of the fader to its own endpoint. The centre is 0 dB. The processor retains extended endpoints across inward edits and saves them with project state. CLAP uses dB and requests a restart before changing an active parameter list or its bounds. Host band writes are coalesced on the control timer before the existing background rebuild. The stored source grid remains authoritative for project recall.
 
 Save Reference and Learn Target ends Reference capture before Target capture
 begins. A minimally valid Reference can be saved after the released short

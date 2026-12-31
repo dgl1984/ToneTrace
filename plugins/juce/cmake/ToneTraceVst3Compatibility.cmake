@@ -79,15 +79,9 @@ function(tonetrace_configure_vst3)
                 }]=])
   replace_once("namespace juce\n{"
     "#include \"ToneTraceHostBands.h\"\n\nnamespace juce\n{")
-  replace_once("return parameterGroups.size() + 1;"
-               "return parameterGroups.size() + 1 - toneTraceHostBands (*get()).omittedPages();")
-  replace_once("        if (auto* group = parameterGroups[unitIndex - 1])"
-    [=[        const auto count = getUnitCount();
-        if (unitIndex < 0 || unitIndex >= count) return kResultFalse;
-        // Options is the last group in both the public and internal lists.
-        if (auto* group = parameterGroups[unitIndex == count - 1 ? parameterGroups.size() - 1 : unitIndex - 1])]=])
-  replace_once("toString128 (info.name, group->getName());"
-               "toString128 (info.name, toneTraceGroupName (*group));")
+  # Hosts may cache the unit tree before project state is restored. Leave
+  # JUCE's units intact so every future band has a known parent. Only the
+  # parameter enumeration above changes with resolution.
   if(APPLE)
     set(extension mm)
   else()
