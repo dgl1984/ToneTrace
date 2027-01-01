@@ -134,6 +134,8 @@ struct RealtimeConvolverConfig {
   std::size_t directHeadFrames = 128;
   std::size_t earlyTailEndFrames = 1024;
   double minimumCrossfadeSeconds = 0.02;
+  // Consecutive instances spread FFT work across each partition period.
+  std::size_t schedulingIndex = 0;
 };
 
 // A zero-reported-latency FIR renderer. The direct head produces the current
@@ -169,7 +171,7 @@ class RealtimeConvolver {
   void process(const float* const* inputs,
                float* const* outputs,
                std::size_t channelCount,
-               std::size_t frames) noexcept;
+               std::size_t frames, bool offline = false) noexcept;
 
   [[nodiscard]] std::size_t latencyFrames() const noexcept;
   [[nodiscard]] bool hasPendingKernel() const noexcept;
@@ -205,7 +207,7 @@ class HeadlessPluginCore {
   void process(const float* const* inputs,
                float* const* outputs,
                std::size_t channelCount,
-               std::size_t frames) noexcept;
+               std::size_t frames, bool offline = false) noexcept;
 
   [[nodiscard]] WorkflowPhase phase() const noexcept;
   [[nodiscard]] std::size_t latencyFrames() const noexcept;

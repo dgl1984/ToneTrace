@@ -66,6 +66,8 @@ void checkRendererAgainstDefault(int rate)
     RealtimeConvolverConfig config;
     config.sampleRate = rate;
     HeadlessPluginCore reference(config);
+    // Hold the unshifted slot while exercising a staggered stereo renderer.
+    jucebridge::CorrectionController first;
     jucebridge::CorrectionController controller;
     require(controller.prepare(rate, 2).accepted, "renderer comparison prepare failed");
 

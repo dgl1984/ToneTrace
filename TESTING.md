@@ -6,7 +6,7 @@ name is `2.1`. The source tree contains one plug-in implementation under
 
 ## Source layout
 
-- `include/`, `src/` — canonical frozen matching/realtime engine used by both
+- `include/`, `src/` — shared matching and realtime engine used by both
   tools/tests and the plug-in. The source-contract check pins these files by SHA-256.
 - `tests/`, `tools/` — engine, realtime, layout, and evaluation utilities.
 - `plugins/juce/` — shared JUCE VST3/CLAP processor, editor, state, accessibility,

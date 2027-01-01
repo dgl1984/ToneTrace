@@ -337,7 +337,8 @@ void testProjectStateMutationSafety() {
 
 std::vector<float> processInBlocks(tonetrace::RealtimeConvolver& processor,
                                    const std::vector<float>& input,
-                                   const std::vector<std::size_t>& blockPattern) {
+                                   const std::vector<std::size_t>& blockPattern,
+                                   bool offline = false) {
   std::vector<float> output(input.size(), 0.0F);
   std::size_t offset = 0;
   std::size_t pattern = 0;
@@ -346,7 +347,7 @@ std::vector<float> processInBlocks(tonetrace::RealtimeConvolver& processor,
                                        input.size() - offset);
     const float* inputs[]{input.data() + offset};
     float* outputs[]{output.data() + offset};
-    processor.process(inputs, outputs, 1, count);
+    processor.process(inputs, outputs, 1, count, offline);
     offset += count;
     ++pattern;
   }
@@ -418,6 +419,22 @@ void testRealtimeImpulseAndBlockSizes() {
   const auto b = processInBlocks(mixedBlocks, input, {3, 64, 5, 1024, 17, 511});
   require(maximumDifference(a, b) == 0.0,
           "Realtime output depends on host block boundaries");
+  // Include both ends of a partition and indices beyond one full cycle.
+  for (std::size_t index : {1U, 2U, 3U, 511U, 1023U, 1024U, 4099U}) {
+    config.schedulingIndex = index;
+    tonetrace::RealtimeConvolver staggered(config);
+    staggered.installInitialKernel(longIr);
+    require(staggered.latencyFrames() == 0, "Scheduling added latency");
+    const auto shifted = processInBlocks(staggered, input, {32, 1, 128, 257});
+    require(maximumDifference(a, shifted) < 1.0e-7,
+            "Partition scheduling changed the filter response");
+    staggered.reset();
+    require(processInBlocks(staggered, input, {17, 1024}) == shifted,
+            "Reset changed the partition schedule or retained audio");
+    staggered.reset();
+    require(processInBlocks(staggered, input, {32, 1024}, true) == a,
+            "Offline output depends on instance creation order");
+  }
   std::cout << "zero-latency canonical IR at six rates and block invariance: passed\n";
 }
 

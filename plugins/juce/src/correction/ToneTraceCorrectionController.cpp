@@ -9,10 +9,39 @@ namespace tonetrace::jucebridge
 {
 namespace
 {
+// Touched only at controller construction and destruction. Reuse the lowest
+// free slot so a single instance always starts on the original boundaries.
+std::mutex slotMutex;
+std::vector<bool> occupiedSlots;
+
+std::size_t acquireSlot()
+{
+    const std::lock_guard<std::mutex> lock(slotMutex);
+    const auto freeSlot = std::find(occupiedSlots.begin(), occupiedSlots.end(), false);
+    if (freeSlot == occupiedSlots.end())
+    {
+        occupiedSlots.push_back(true);
+        return occupiedSlots.size() - 1;
+    }
+    *freeSlot = true;
+    return static_cast<std::size_t>(freeSlot - occupiedSlots.begin());
+}
+
 CorrectionResult failure(ProfileIssue issue, const std::string& message)
 {
     return { false, issue, message, 0.0 };
 }
+}
+
+CorrectionController::CorrectionController()
+    : schedulingIndex_(acquireSlot())
+{
+}
+
+CorrectionController::~CorrectionController()
+{
+    const std::lock_guard<std::mutex> lock(slotMutex);
+    occupiedSlots[schedulingIndex_] = false;
 }
 
 CorrectionResult CorrectionController::resultFromValidation(const ProfileValidation& validation,
@@ -94,6 +123,7 @@ CorrectionResult CorrectionController::replaceRendererLocked(int sampleRate, std
         config.channels = channels;
         // Keep the per-sample direct filter short. Larger tail partitions at
         // high rates limit the number of FFT blocks in a fixed-duration IR.
+        config.schedulingIndex = schedulingIndex_;
         config.directHeadFrames = 64;
         config.earlyTailEndFrames = sampleRate <= 48000 ? 512 : 1024;
         auto replacement = std::make_unique<HeadlessPluginCore>(config);
@@ -432,12 +462,12 @@ void CorrectionController::resetAudio() noexcept
 void CorrectionController::process(const float* const* inputs,
                                    float* const* outputs,
                                    std::size_t channelCount,
-                                   std::size_t frames) noexcept
+                                   std::size_t frames, bool offline) noexcept
 {
     auto* core = core_.get();
     if (core == nullptr) return;
     processed_ = true;
-    core->process(inputs, outputs, channelCount, frames);
+    core->process(inputs, outputs, channelCount, frames, offline);
 }
 
 void CorrectionController::collectRetiredKernels() noexcept

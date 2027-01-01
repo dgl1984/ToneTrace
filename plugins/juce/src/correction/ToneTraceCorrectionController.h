@@ -44,8 +44,8 @@ struct CorrectionResult
 class CorrectionController
 {
 public:
-    CorrectionController() = default;
-    ~CorrectionController() = default;
+    CorrectionController();
+    ~CorrectionController();
 
     CorrectionController(const CorrectionController&) = delete;
     CorrectionController& operator=(const CorrectionController&) = delete;
@@ -97,7 +97,7 @@ public:
     void process(const float* const* inputs,
                  float* const* outputs,
                  std::size_t channelCount,
-                 std::size_t frames) noexcept;
+                 std::size_t frames, bool offline = false) noexcept;
 
     // Only call during processing, when the host guarantees a prepared core.
     [[nodiscard]] bool hasRetiredKernel() const noexcept { return core_ && core_->hasRetiredKernel(); }
@@ -129,6 +129,7 @@ private:
     std::optional<SpectrumCapture> inProgressTarget_;
     std::uint64_t analysisReportToken_ = 0; // guarded by analysisCaptureMutex_
     bool analysisCaptureActive_ = false; // guarded by analysisCaptureMutex_
+    const std::size_t schedulingIndex_;
     std::unique_ptr<HeadlessPluginCore> core_;
     bool processed_ = false; // owned by the processing thread between preparations
     std::atomic<int> sampleRate_ { 0 };

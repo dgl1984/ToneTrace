@@ -6,9 +6,10 @@ Start with `README.md`, `TESTING.md`, and `plugins/README.md`.
 
 - `plugins/juce` is the only plug-in implementation. VST3 and CLAP share one
   processor, editor, state model, accessibility layer, and correction controller.
-- `include/` and `src/` contain the single canonical copy of the frozen 1.0.5
-  matching/realtime engine. The JUCE build consumes those files directly.
-- `plugins/juce/tests/SourceContractTests.ps1` pins the frozen engine and important
+- `include/` and `src/` contain the shared engine. The matching code retains
+  its 1.0.5 checksum. In 2.1 the renderer staggers live FFT work across
+  instances. Offline renders retain the original partition boundaries.
+- `plugins/juce/tests/SourceContractTests.ps1` pins the engine and important
   behavior contracts. Do not change those hashes casually.
 - The old independent CLAP/Win32 wrapper, its private CLAP SDK copy, and its
   wrapper-only tests have been removed so there is no alternate implementation

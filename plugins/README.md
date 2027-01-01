@@ -1,8 +1,8 @@
 # Tone Trace plug-in implementation
 
 `plugins/juce` is the only supported plug-in implementation. VST3 and CLAP share
-the same processor, editor, state handling, accessibility controls, and frozen
-1.0.5 matching/realtime engine from the repository root. There is no alternate
+the same processor, editor, state handling, accessibility controls and
+matching and realtime engine from the repository root. There is no alternate
 CLAP wrapper or platform-specific plug-in implementation to keep in sync.
 
 Windows x64 supports VST3 and CLAP. The universal macOS package adds AU. Hands-on Mac and VoiceOver checks remain outstanding.

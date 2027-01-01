@@ -677,7 +677,7 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         // Released 1.0.5 HeadlessPluginCore: identity until a validated profile
         // exists, then zero-latency click-free realtime convolution in place.
         correctionController_.process(inputs, outputs, channels,
-                                      static_cast<std::size_t>(count));
+                                      static_cast<std::size_t>(count), !live);
 
         // Apply the 20 ms output trim after correction. Advance once per frame
         // to keep channels aligned regardless of processing block size.

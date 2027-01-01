@@ -35,8 +35,16 @@ class PartitionedTier {
                   const std::vector<double>& ir,
                   std::size_t begin,
                   std::size_t end,
-                  std::size_t channels)
+                  std::size_t channels,
+                  std::size_t schedulingIndex)
       : partitionFrames_(partitionFrames), fftSize_(partitionFrames * 2U) {
+    // Reverse the low bits to distribute even small groups of instances
+    // evenly. Starting partway into a zeroed block changes only when the FFT
+    // runs. Each output sample is still read one partition after its input.
+    for (auto bit = partitionFrames_ / 2; bit; bit >>= 1) {
+      if (schedulingIndex & 1U) startPosition_ |= bit;
+      schedulingIndex >>= 1;
+    }
     initFftTables();
     if (begin >= end || begin >= ir.size()) return;
     end = std::min(end, ir.size());
@@ -72,6 +80,10 @@ class PartitionedTier {
 
   void reset() noexcept {
     for (auto& state : states_) state.clear();
+  }
+
+  void stagger() noexcept {
+    for (auto& state : states_) state.position = startPosition_;
   }
 
  private:
@@ -211,6 +223,7 @@ class PartitionedTier {
   }
 
   std::size_t partitionFrames_ = 0;
+  std::size_t startPosition_ = 0;
   std::size_t fftSize_ = 0;
   std::vector<std::size_t> bitReversal_;
   std::vector<std::vector<std::complex<double>>> forwardTwiddles_;
@@ -230,9 +243,9 @@ class ConvolutionEngine {
         rings_(channels_, std::vector<double>(headFrames_, 0.0)),
         ringPositions_(channels_, 0),
         early_(headFrames_, ir, headFrames_, config.earlyTailEndFrames,
-               channels_),
+               channels_, config.schedulingIndex),
         late_(config.earlyTailEndFrames, ir, config.earlyTailEndFrames,
-              ir.size(), channels_) {}
+              ir.size(), channels_, config.schedulingIndex) {}
 
   [[nodiscard]] double processSample(std::size_t channel,
                                      double input) noexcept {
@@ -256,6 +269,18 @@ class ConvolutionEngine {
     std::fill(ringPositions_.begin(), ringPositions_.end(), 0);
     early_.reset();
     late_.reset();
+    started_ = false;
+  }
+
+  // Only empty histories can move. Offline renders keep the original block
+  // boundaries for repeatable rounding regardless of instance creation order.
+  void start(bool offline) noexcept {
+    if (started_) return;
+    started_ = true;
+    if (!offline) {
+      early_.stagger();
+      late_.stagger();
+    }
   }
 
   [[nodiscard]] std::size_t irFrames() const noexcept { return irFrames_; }
@@ -267,6 +292,7 @@ class ConvolutionEngine {
   std::vector<double> direct_;
   std::vector<std::vector<double>> rings_;
   std::vector<std::size_t> ringPositions_;
+  bool started_ = false;
   PartitionedTier early_;
   PartitionedTier late_;
 };
@@ -722,12 +748,14 @@ class RealtimeConvolver::Impl {
   void process(const float* const* inputs,
                float* const* outputs,
                std::size_t channelCount,
-               std::size_t frames) noexcept {
+               std::size_t frames, bool offline) noexcept {
     if (inputs == nullptr || outputs == nullptr ||
         channelCount == 0 || channelCount > config_.channels) {
       return;
     }
     beginTransitionIfPossible();
+    if (active_ != nullptr) active_->start(offline);
+    if (fading_ != nullptr) fading_->start(offline);
     for (std::size_t frame = 0; frame < frames; ++frame) {
       const double targetMix = bypassed_.load(std::memory_order_relaxed) ? 0.0 : 1.0;
       if (bypassMix_ < targetMix) {
@@ -850,8 +878,8 @@ void RealtimeConvolver::reset() noexcept { impl_->reset(); }
 void RealtimeConvolver::process(const float* const* inputs,
                                 float* const* outputs,
                                 std::size_t channelCount,
-                                std::size_t frames) noexcept {
-  impl_->process(inputs, outputs, channelCount, frames);
+                                std::size_t frames, bool offline) noexcept {
+  impl_->process(inputs, outputs, channelCount, frames, offline);
 }
 
 std::size_t RealtimeConvolver::latencyFrames() const noexcept { return 0; }
@@ -1005,7 +1033,7 @@ bool HeadlessPluginCore::hasRetiredKernel() const noexcept {
 void HeadlessPluginCore::process(const float* const* inputs,
                                  float* const* outputs,
                                  std::size_t channelCount,
-                                 std::size_t frames) noexcept {
+                                 std::size_t frames, bool offline) noexcept {
   RendererRunState expected = RendererRunState::ReadyForInitialInstall;
   if (!rendererRunState_.compare_exchange_strong(
           expected, RendererRunState::Processing,
@@ -1017,7 +1045,7 @@ void HeadlessPluginCore::process(const float* const* inputs,
     copyBypassedAudio(inputs, outputs, channelCount, frames);
     return;
   }
-  renderer_.process(inputs, outputs, channelCount, frames);
+  renderer_.process(inputs, outputs, channelCount, frames, offline);
 }
 
 WorkflowPhase HeadlessPluginCore::phase() const noexcept {

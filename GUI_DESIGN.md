@@ -1,7 +1,7 @@
 # Tone Trace JUCE editor
 
-The Windows VST3 and CLAP formats share one editor and the unchanged released
-1.0.5 DSP engine. Default size is 960x780; minimum is 720x640. Compact layouts
+The Windows VST3 and CLAP formats share one editor and one audio engine.
+The default size is 960x780 and the minimum is 720x640. Compact layouts
 reduce spacing and row height without shrinking the type. Bypass is the same
 accessible control on every page, beside Options in the global focus order. The header
 also shows workflow status and output gain. Match and Analysis follows the page selector in the Capture tab order. Press Shift+M from any page to open the same workflow menu.

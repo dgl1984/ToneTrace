@@ -61,11 +61,12 @@ $stoppedTransportTone = Read-Source 'src\platform\ToneTraceStoppedTransportTone.
 $stoppedTransportToneHeader = Read-Source 'src\platform\ToneTraceStoppedTransportTone.h'
 $clapCompatibility = Read-Source 'cmake\ToneTraceClapCompatibility.cmake'
 
-# Exact 1.0.5 release provenance: these bytes are not JUCE rewrites.
+# Engine, descriptions and released tests retain their 1.0.5 provenance.
+# The realtime header and implementation are pinned to the 2.1 scheduler.
 Require-Sha256 '..\..\include\tonetrace\tonetrace_engine.h' '780501c603678d4d55afd827f1ab079bf90f606b551f2e08a54c6d4e86837987'
 Require-Sha256 '..\..\src\tonetrace_engine.cpp' 'a4b7be60159dd2b0ed5cad2028cdf33ce81130c0165e8a1b825b929888dc9435'
-Require-Sha256 '..\..\include\tonetrace\tonetrace_realtime.h' '64d8147398afc1a1704425d549f2117c39e67592750b46ad4e62ca7d082f2d93'
-Require-Sha256 '..\..\src\tonetrace_realtime.cpp' '4a4419a7f0d58e57f64a083d469c9359f5e531a4d0b18695e9e4b6523a2648c8'
+Require-Sha256 '..\..\include\tonetrace\tonetrace_realtime.h' 'c12ddbf2eb7f6c75e646bef3cd8bf372f4526f4b1af751aa355487439d4e92ca'
+Require-Sha256 '..\..\src\tonetrace_realtime.cpp' '50783f5bc8f40bb34a86251240f4ab7ecdb49a7389a8e0a424bd606f2a1cbec6'
 Require-Sha256 '..\..\include\tonetrace\tonetrace_describe.h' 'b9ef67ef25450a43ff7944c0511a99c2200cf19471d718806d31aa442a42a86d'
 Require-Sha256 '..\..\src\tonetrace_describe.cpp' '554b2d6bdad6c2ce2417678e925a12ed83e141f669dde6741be8eac36ad217f6'
 Require-Sha256 'tests\ReleasedEngineTests.cpp' 'b00ede00c8dd8aa25de2cac93a539c3e245fc935e09490d35b7e03ccc8d7c149'
@@ -539,5 +540,5 @@ Require-Text $announcements 'UiaRaiseNotificationEvent' 'Windows announcements m
 Require-Text $announcements '#elif JUCE_MAC || JUCE_IOS' 'Apple announcements must remain platform guarded.'
 Require-Text $processor '~RestoreRelease()' 'Restore busy ownership must be exception safe.'
 
-Write-Host 'PASS: Tone Trace 2.1 source contract satisfied - JUCE radio-group page selector, one page-selection state, band/page navigation tones, Frozen navigation policy, processor state round-trip, released DSP, bypass, transfers, visual snapshots, and realtime guards present.'
+Write-Host 'PASS: Tone Trace 2.1 source contract satisfied - JUCE radio-group page selector, one page-selection state, band/page navigation tones, Frozen navigation policy, processor state round-trip, pinned DSP, bypass, transfers, visual snapshots, and realtime guards present.'
 
