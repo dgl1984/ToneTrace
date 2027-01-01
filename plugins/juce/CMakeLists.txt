@@ -205,6 +205,10 @@ target_link_libraries(ToneTraceProcessorStateTests PRIVATE
   juce::juce_recommended_warning_flags
 )
 
+if(APPLE)
+  enable_language(OBJCXX)
+  target_sources(ToneTraceProcessorStateTests PRIVATE tests/MacTestApplication.mm)
+endif()
 juce_generate_juce_header(ToneTraceProcessorStateTests)
 
 # On macOS, generate Audio Unit in addition to VST3 and CLAP.

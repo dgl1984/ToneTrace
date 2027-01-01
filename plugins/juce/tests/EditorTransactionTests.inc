@@ -73,9 +73,9 @@ void testEditorAudit()
         const auto now = juce::Time::getCurrentTime();
         static_cast<juce::Component*>(label)->mouseUp({ juce::Desktop::getInstance().getMainMouseSource(), point,
             Mods(Mods::leftButtonModifier), 1.0f, 0, 0, 0, 0, label, label, now, point, now, 1, false });
-        pump();
-        require(dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()),
-                "clicking numeric value did not open exact entry");
+        waitForUi([] {
+            return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        }, "clicking numeric value did not open exact entry");
         key(Key::escapeKey);
         require(slider.hasKeyboardFocus(true), "cancel did not return focus to the slider");
     };
