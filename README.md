@@ -1,12 +1,12 @@
 # Tone Trace EQ 2.1
 
-Tone Trace is a free graphic and matching EQ from **Lanes Audio**. You can use it with a mouse, a keyboard or a screen reader.
+Tone Trace is a free graphic EQ from **Lanes Audio** that can also match the sound of two recordings. You can use it with a mouse, a keyboard or a screen reader.
 
-It opens as a graphic EQ with 30 bands. You can use as few as one or as many as 120. Choose a **Bands** page and adjust a fader. **Curve Description** tells you what changed.
-
-Suppose you've replaced a line of narration and the new take sounds a little different. Let Tone Trace learn the original as the **Reference** and the replacement as the **Target**. Listen to the correction on the new take. If it's a little too dark, back off **Correction Strength** or adjust the high end yourself. You can save the result as a Model and use it again.
+It opens flat with 30 bands. You can use as few as one or as many as 120. [Try it on a recording](MANUAL.md#try-it-on-a-recording). As you move through the bands, you’ll hear a short tone at each band’s centre frequency. **Curve Description** tells you what you’ve boosted or cut.
 
 Hear a whistle behind a voice? Press **A** just before you hear it and **A** again when it stops. The search runs only when you ask. If Tone Trace finds a peak, it reports the frequency and normally moves to the nearest band. Press **S** to listen to that band and **S** again to hear the whole recording. You decide whether to cut it.
+
+Suppose you've replaced a line of narration and the new take sounds a little different. Let Tone Trace learn the original as the **Reference** and the replacement as the **Target**. Listen to the correction on the new take. If it's a little too dark, back off **Correction Strength** or adjust the high end yourself. You can save the result as a Model and use it again.
 
 ## Download and install
 
