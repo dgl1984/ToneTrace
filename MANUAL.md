@@ -291,7 +291,9 @@ This is useful when the captured material contains little or no meaningful conte
 
 Range: **1 to 60 dB**. Default: **18 dB**.
 
-This limits the learned curve before Q / Sharpness and Strength take effect. Your own adjustments are added afterward. The total can go past this setting. See [Why does a fader sometimes go past Maximum Correction?](#why-does-a-fader-sometimes-go-past-maximum-correction).
+This limits the learned curve before Q / Sharpness and Strength take effect. Tone Trace then adds your band adjustments. The faders and your host’s parameter list show the result.
+
+**Lowering Maximum Correction can raise a band.** If the match cut a frequency and you brought it back up, lowering the limit can take away some of the cut. Your adjustment stays in place. [Here’s how that works](#why-did-a-band-go-up-when-i-lowered-maximum-correction).
 
 Eighteen dB is a sensible starting ceiling for ordinary matching. Larger values are intended for deliberate restoration or unusually severe tonal differences.
 
@@ -351,9 +353,17 @@ Each page holds ten bands until you run out of bands. With 31 bands, for example
 
 Closely spaced bands show enough frequency detail to tell them apart, both visually and through screen readers.
 
+### Why did a band go up when I lowered Maximum Correction?
+
+Say **Full Correction Range** is off and **Maximum Correction** is set to 18 dB. The match puts Band 17 at −4.331 dB. You listen and decide you’d like that band at +6 dB. You’ve just raised it by 10.331 dB. That’s the adjustment Tone Trace remembers.
+
+Now lower **Maximum Correction** to 3 dB. The match can only cut that band by 3 dB, but you’re still adding 10.331 dB. That puts Band 17 at **+7.331 dB**. Turn the limit back up to 18 dB without touching the fader and you’re back at **+6 dB**.
+
+If you want to keep the band at +6 dB with the new limit, set the limit first, then enter +6 dB on the fader.
+
 ### Why does a fader sometimes go past Maximum Correction?
 
-**Maximum Correction** limits the learned curve before Strength, Q / Sharpness and your own adjustments. The fader shows the total. If the total falls outside the usual range, Tone Trace extends that end of the fader.
+The fader shows the learned correction and your adjustment added together. If the total falls outside the usual range, Tone Trace extends that end of the fader.
 
 Say Maximum Correction is 6 dB and a band is already at +12 dB. You can move it from −6 to +12 dB. Pull it down to +8 dB and you can still go back to +12 dB. That range stays with the project. A new match, a different band count or a change to Maximum Correction sets the limits again.
 
@@ -790,7 +800,7 @@ The exported IR contains the linear Correction only. It does not contain the Eme
 
 ### Output clips after a large Correction
 
-Reduce Correction Gain, reduce Correction Strength or Maximum Correction, turn off Full Correction Range if it is enabled, leave more upstream headroom, or use a suitable limiter after Tone Trace. The Emergency Clip Guard is only a hard backstop.
+Lower **Correction Gain** to turn down the whole EQ. If you’ve edited a match, [lowering Maximum Correction can raise some bands](#why-did-a-band-go-up-when-i-lowered-maximum-correction). You can also leave more upstream headroom or use a suitable limiter after Tone Trace. The Emergency Clip Guard is only a hard backstop.
 
 ### Bypass makes the effect disappear but audio remains
 
