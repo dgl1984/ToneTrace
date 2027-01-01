@@ -257,9 +257,13 @@ Range: **-1.0 to +1.0**. Default: **+1.0**.
 - Values between 0 and 1 reduce the match.
 - Negative values reverse the Correction direction.
 
-If the match sounds a bit heavy-handed, try lowering Strength before you start over. Strength changes what Tone Trace learned. It leaves your own adjustments alone.
+If the match sounds a bit heavy-handed, try lowering Strength before you start over. Strength controls how much of the match you hear. Your own adjustments stay in place.
 
-Suppose the match boosts a band by 12 dB. You pull it down to +8 dB. You've taken 4 dB off that band. Now set Strength to 0.5. The match contributes 6 dB and your 4 dB cut is still there, so the fader reads +2 dB. That's what the curve report describes. **Trace Curve** lets you check how much came from the match and how much you changed.
+**Why did a band I set to 0 dB turn into a boost?** Say the match puts Band 17 at −4.331 dB. With the band inside the Correction Range, you press **0** to bring it back to 0 dB. You’ve just added 4.331 dB to cancel the cut.
+
+Turn Strength down to **0.0** and the cut disappears. Your adjustment is still there, so Band 17 reads **+4.331 dB**. Turn Strength back up to **+1.0** and the band returns to **0 dB**.
+
+The curve report describes the combined result. **Trace Curve** lets you check how much came from the match and how much you changed.
 
 ### Correction Q / Sharpness
 
