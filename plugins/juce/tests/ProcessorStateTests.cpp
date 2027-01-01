@@ -1016,8 +1016,47 @@ void testInterruptedBounce()
 
 // Reuse a processor with a running crossfade, as a host can do between bounces.
 // Every sample, including the very first, must match a freshly prepared instance.
+void testLearnedAutomationAtStartup()
+{
+    ToneTraceProcessor source;
+    source.prepareToPlay(44100, 256);
+    auto model = flatFrozenModel();
+    model.nodes[1] = { 1000.0, -4.0, 1.0 };
+    require(source.importModel(model).ok, "startup match import failed");
+    source.setContinuousFromUi(tonetrace::product::kMaximumCorrectionIndex, 18.f);
+    waitForCorrection(source);
+    const double initial = source.bandValueDb(16);
+    require(initial < -1.0, "startup match needs a learned cut");
+    juce::MemoryBlock state;
+    source.getStateInformation(state);
+
+    for (bool prepareFirst : { false, true })
+    {
+        ToneTraceProcessor restored;
+        restored.setNonRealtime(true);
+        if (prepareFirst) restored.prepareToPlay(48000, 256);
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        auto& band = dynamic_cast<juce::RangedAudioParameter&>(*restored.getParameters()[27]);
+        // A host can resolve a stored envelope before activation, without a UI timer.
+        constexpr float position = 1.f / 6.f;
+        require(std::abs(band.convertFrom0to1(position) + 12.f) < 0.001f,
+                "restored envelope used the manual range instead of the learned range");
+        require(std::abs(band.convertFrom0to1(band.getValue()) - initial) < 0.001,
+                "restored learned gain unavailable before processing");
+        if (!prepareFirst) restored.prepareToPlay(48000, 256);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block(2, 256);
+        block.clear();
+        band.setValue(position);
+        restored.processBlock(block, midi);
+        require(std::abs(restored.bandValueDb(16) + 12.0) < 0.001,
+                "first offline block misinterpreted learned automation");
+    }
+}
+
 void testRenderStartup()
 {
+    testLearnedAutomationAtStartup();
     using namespace tonetrace::product;
     const auto render = [](bool reuse, float db, float trim, bool bypass, bool learned)
     {

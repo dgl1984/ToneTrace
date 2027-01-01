@@ -395,9 +395,9 @@ private:
     std::optional<tonetrace::SpectrumCapture> importedTarget_;
 
     // State may arrive before prepareToPlay creates the released realtime core.
-    std::mutex pendingStateMutex_;
+    mutable std::mutex pendingStateMutex_;
     std::string pendingCoreState_;
-    bool pendingCoreStateFrozen_ = false;
+    std::unique_ptr<tonetrace::ProfileSnapshot> pendingProfile_;
     std::optional<tonetrace::IrRenderSettings> pendingManual_;
     double pendingCoreConfidence_ = 0.0;
 

@@ -495,7 +495,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCore = pendingCoreState_;
-        pendingFrozen = pendingCoreStateFrozen_;
+        pendingFrozen = pendingProfile_ != nullptr;
         pendingManual = pendingManual_;
         pendingConfidence = pendingCoreConfidence_;
     }
@@ -509,7 +509,7 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
                 if (pendingCoreState_ == pendingCore)
                 {
                     pendingCoreState_.clear();
-                    pendingCoreStateFrozen_ = false;
+                    pendingProfile_.reset();
                     pendingManual_.reset();
                     pendingCoreConfidence_ = 0.0;
                 }
@@ -1148,6 +1148,12 @@ juce::String ToneTraceProcessor::statusSummary(bool searching) const
 
 std::unique_ptr<tonetrace::ProfileSnapshot> ToneTraceProcessor::profileSnapshotCopy() const
 {
+    // Hosts can read or automate a band between state load and prepareToPlay.
+    // Keep using the decoded match until the renderer takes over.
+    {
+        const std::lock_guard<std::mutex> lock(pendingStateMutex_);
+        if (pendingProfile_) return std::make_unique<tonetrace::ProfileSnapshot>(*pendingProfile_);
+    }
     return correctionController_.snapshotCopy();
 }
 
@@ -1188,20 +1194,20 @@ int ToneTraceProcessor::bandCount() const noexcept
 
 std::pair<double, double> ToneTraceProcessor::bandFrequencyRangeHz() const
 {
-    const auto snapshot = correctionController_.snapshotCopy();
+    const auto snapshot = profileSnapshotCopy();
     return tonetrace::jucebridge::bandRange(snapshot.get());
 }
 
 double ToneTraceProcessor::bandFrequencyHz(std::size_t index) const
 {
     const int count = bandCount();
-    const auto snapshot = correctionController_.snapshotCopy();
+    const auto snapshot = profileSnapshotCopy();
     return tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), index, static_cast<std::size_t>(count));
 }
 
 double ToneTraceProcessor::bandValueDb(std::size_t index) const
 {
-    const auto snapshot = correctionController_.snapshotCopy();
+    const auto snapshot = profileSnapshotCopy();
     const auto settings = graphRenderSettings();
     if (index >= settings.manualGains.size()) return 0.0;
     const auto hz = tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), index, settings.manualGains.size());
@@ -1226,7 +1232,7 @@ void ToneTraceProcessor::FaderExtensions::retain(const ToneTraceBandDisplayState
 ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
 {
     ToneTraceBandDisplayState state;
-    const auto snapshot = correctionController_.snapshotCopy();
+    const auto snapshot = profileSnapshotCopy();
     const auto settings = graphRenderSettings();
     const auto count = settings.manualGains.size();
     static const auto flat = tonetrace::jucebridge::manualBase(1);
@@ -2168,7 +2174,7 @@ void ToneTraceProcessor::performConfirmedReset()
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_.clear();
-        pendingCoreStateFrozen_ = false;
+        pendingProfile_.reset();
         pendingManual_.reset();
         pendingCoreConfidence_ = 0.0;
     }
@@ -3057,6 +3063,8 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         peakThresholds_ = thresholds;
         return true;
     }
+    const double restoredTail = frozen ? parsedCore.snapshot->renderSettings.durationSeconds
+        : appliedManual ? appliedManual->durationSeconds : 0.0;
     const double restoredConfidence = frozen && parsedCore.snapshot->reference.fftSize != 1
         && parsedCore.snapshot->target.fftSize != 1
         ? std::min(parsedCore.snapshot->reference.confidence,
@@ -3084,7 +3092,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         }
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_.clear();
-        pendingCoreStateFrozen_ = false;
+        pendingProfile_.reset();
         pendingManual_.reset();
         pendingCoreConfidence_ = 0.0;
     }
@@ -3092,7 +3100,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     {
         const std::lock_guard<std::mutex> lock(pendingStateMutex_);
         pendingCoreState_ = coreState;
-        pendingCoreStateFrozen_ = frozen;
+        pendingProfile_ = frozen ? std::move(parsedCore.snapshot) : nullptr;
         pendingManual_ = appliedManual;
         pendingCoreConfidence_ = restoredConfidence;
     }
@@ -3130,8 +3138,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
     else
     {
         hasProfile_.store(frozen, std::memory_order_release);
-        tailSeconds_.store(frozen ? parsedCore.snapshot->renderSettings.durationSeconds
-                           : appliedManual ? appliedManual->durationSeconds : 0.0);
+        tailSeconds_.store(restoredTail);
     }
     bumpReportRevision();
     // The host can query values synchronously inside state restoration.
