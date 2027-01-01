@@ -2,10 +2,15 @@
 void waitForCorrection(ToneTraceProcessor& processor)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+    // Timer delivery is not guaranteed within one dispatch interval. A host
+    // write can still be queued before there is a rebuild to report.
+    const auto settled = [&] {
+        return !ToneTraceBandTestAccess::hasPendingBandWrites(processor)
+            && !processor.analysisBusy() && processor.correctionNotice().isEmpty();
+    };
     do juce::MessageManager::getInstance()->runDispatchLoopUntil(60);
-    while ((processor.analysisBusy() || processor.correctionNotice().isNotEmpty())
-           && std::chrono::steady_clock::now() < deadline);
-    require(!processor.analysisBusy() && processor.correctionNotice().isEmpty(),
+    while (!settled() && std::chrono::steady_clock::now() < deadline);
+    require(settled(),
             "correction did not settle");
 }
 

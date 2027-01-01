@@ -25,6 +25,11 @@
 
 struct ToneTraceBandTestAccess
 {
+    static bool hasPendingBandWrites(const ToneTraceProcessor& processor)
+    {
+        return processor.bandWritesPending_.load();
+    }
+
     static void setAnalysisBusy(ToneTraceProcessor& processor, bool busy)
     {
         processor.analysisBusy_.store(busy);
@@ -902,6 +907,9 @@ void testOfflineAutomation()
                 result.insert(result.end(), block.getReadPointer(0), block.getReadPointer(0) + 256);
             }
             elapsed += juce::Time::getMillisecondCounterHiRes() - start;
+            if (!near(p.bandValueDb(16), db, 0.001))
+                throw std::runtime_error(std::string(offline ? "Offline" : "Playback")
+                    + " band 17 expected " + std::to_string(db) + ", got " + std::to_string(p.bandValueDb(16)));
         }
         std::cout << (offline ? "Offline" : "Playback") << ", " << bands
                   << " bands, processing ms " << elapsed << std::endl;
