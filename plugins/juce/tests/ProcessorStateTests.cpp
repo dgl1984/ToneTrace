@@ -2162,10 +2162,23 @@ void testEditorTransactions()
         require(false, "missing slider");
         return static_cast<ToneTraceParameterSlider*>(nullptr);
     };
+    // The editor receives host changes asynchronously. Wait for the actual
+    // control value, then audit the grid independently of that value.
+    const auto waitForSlider = [&](std::size_t index, double expected)
+    {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        auto* control = slider(index);
+        do wait(20);
+        while (!near(control->getValue(), expected, 0.003) && std::chrono::steady_clock::now() < until);
+        if (!near(control->getValue(), expected, 0.003))
+            std::cerr << "Control " << index << " expected " << expected << ", host "
+                      << p.continuousValue(index) << ", editor " << control->getValue() << std::endl;
+        require(near(control->getValue(), expected, 0.003), "host to editor mismatch");
+    };
     for (int count : { 1, 30, 120 })
     {
         host(kCorrectionResolutionIndex, float(count));
-        wait(100);
+        waitForSlider(kCorrectionResolutionIndex, count);
         for (auto [width, height] : { std::pair{720,640}, {960,780}, {1500,1000} })
         {
             editor.setSize(width, height);
@@ -2212,13 +2225,16 @@ void testEditorTransactions()
                         "accessible numeric value lost units");
                 }
             }
+            if (visibleBands != count)
+                std::cerr << "Expected " << count << " bands, found " << visibleBands << " across "
+                          << editor.getSnapshotPageCount() << " pages at " << width << "x" << height << std::endl;
             require(visibleBands == count, "band missing or duplicated across pages");
         }
     }
 
     host(kCorrectionResolutionIndex, 30);
     editor.setSize(960, 780);
-    wait(120);
+    waitForSlider(kCorrectionResolutionIndex, 30);
     editor.setSnapshotPage(3);
     editor.snapshotSolo(true);
     const auto pageSolo = p.soloSelection();
@@ -2268,8 +2284,7 @@ void testEditorTransactions()
         auto* control = slider(i);
         const auto& spec = kImplementedContinuousControls[i];
         host(i, values[i]);
-        wait(80);
-        require(near(control->getValue(), values[i], 0.003), "host to editor mismatch");
+        waitForSlider(i, values[i]);
         control->grabKeyboardFocus();
         const auto expected = values[i] + spec.keyboardStep;
         require(control->hasKeyboardFocus(true), "slider lost focus before Up");
