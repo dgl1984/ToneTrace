@@ -34,7 +34,7 @@ public:
 
     void mouseUp(const juce::MouseEvent& event) override
     {
-        if (event.mods.isLeftButtonDown() && event.mouseWasClicked() && contains(event.getPosition()))
+        if (event.mods.isLeftButtonDown() && event.mouseWasClicked() && getLocalBounds().contains(event.getPosition()))
             openEditor();
     }
 

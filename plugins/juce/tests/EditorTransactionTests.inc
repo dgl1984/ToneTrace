@@ -70,9 +70,18 @@ void testEditorAudit()
         auto* label = dynamic_cast<juce::Label*>(editor.getComponentAt(position));
         require(label && !label->getWantsKeyboardFocus(), "numeric value lacks a pointer shortcut");
         const auto point = label->getLocalPoint(&editor, position).toFloat();
-        const auto now = juce::Time::getCurrentTime();
-        static_cast<juce::Component*>(label)->mouseUp({ juce::Desktop::getInstance().getMainMouseSource(), point,
-            Mods(Mods::leftButtonModifier), 1.0f, 0, 0, 0, 0, label, label, now, point, now, 1, false });
+        const auto release = [&](juce::Point<float> end)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            static_cast<juce::Component*>(label)->mouseUp({ juce::Desktop::getInstance().getMainMouseSource(), end,
+                Mods(Mods::leftButtonModifier), 1.0f, 0, 0, 0, 0, label, label, now, point, now, 1, false });
+        };
+        slider.grabKeyboardFocus();
+        waitForUi([&] { return slider.hasKeyboardFocus(true); }, "slider not active before pointer test");
+        release({ -1.0f, point.y });
+        require(slider.isVisible() && slider.hasKeyboardFocus(true), "release outside label opened exact entry");
+        release(point);
+        require(!slider.isVisible(), "numeric label did not replace slider with exact entry");
         waitForUi([] {
             return dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
         }, "clicking numeric value did not open exact entry");
