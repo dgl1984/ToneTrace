@@ -10,9 +10,9 @@ Suppose you've replaced a line of narration and the new take sounds a little dif
 
 ## Download and install
 
-[Download Tone Trace EQ](https://github.com/dgl1984/ToneTrace/releases/latest). Check the version on the release page. This [manual](MANUAL.md) covers 2.1. If you're using 2.0.0, see the [2.0 manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md).
+[Download Tone Trace EQ for Windows](https://github.com/dgl1984/ToneTrace/releases/latest) or [read the manual](MANUAL.md).
 
-The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.1 has not been tested by hand on a Mac or with VoiceOver.**
+The Mac version is on the way.
 
 On Windows 10 or 11 (x64), extract the Windows ZIP and copy the format your host uses:
 

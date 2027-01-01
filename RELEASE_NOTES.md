@@ -19,7 +19,7 @@ Tone Trace opens as a graphic EQ. You can adjust it and read Curve Description w
 
 You can automate individual bands and Correction Resolution. The parameter list starts with Correction, then the band pages, followed by the tone settings in Options. Match commands and status messages stay in the editor.
 
-**Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
+**Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](https://github.com/dgl1984/ToneTrace/blob/v2.1.0/MANUAL.md#automation-and-processing-cost).
 
 If you automated **Confidence Tone Volume** in an earlier version, check it before playback. You can now turn it up to **−6 dB**. The default is still **−12 dB**, but an existing envelope point can play louder.
 
@@ -43,7 +43,7 @@ Solo follows the selected peak unless you lock it. Solo stays on when you close 
 
 Windows x64 includes VST3 and CLAP. Copy the entire VST3 bundle. For CLAP, keep the supplied NVDA controller DLL beside the plug-in.
 
-The universal macOS installer includes AU, VST3 and CLAP. Hands-on Mac and VoiceOver testing is still outstanding.
+The Mac version is on the way.
 
 [Read the 2.1 manual](https://github.com/dgl1984/ToneTrace/blob/v2.1.0/MANUAL.md) or [see the changelog](https://github.com/dgl1984/ToneTrace/blob/v2.1.0/CHANGELOG.md#21).
 

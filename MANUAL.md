@@ -24,7 +24,7 @@ The keyboard walkthroughs in this manual cover Windows VST3 and CLAP. Press **H*
 
 ### Install the format your host uses
 
-The universal macOS package includes AU, VST3 and CLAP for Apple Silicon and Intel Macs. **Version 2.1 has not been tested by hand on a Mac or with VoiceOver.**
+The Mac version is on the way.
 
 The Windows package supports Windows 10/11 x64. Extract it, then copy either or both formats:
 
@@ -34,8 +34,6 @@ The Windows package supports Windows 10/11 x64. Extract it, then copy either or 
 Rescan plug-ins in your host if necessary. Both formats provide the same editor and processing. The package also includes documentation, licenses, and per-file hashes in `docs\BUILD_MANIFEST.txt`.
 
 ### Updating an existing project
-
-Still using 2.0.0? [Read the 2.0.0 manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md). The Match and Analysis menu and peak search are new in 2.1.
 
 When updating, replace the copy in the folder your host already scans. Installing another copy elsewhere can leave your host loading the old one.
 
