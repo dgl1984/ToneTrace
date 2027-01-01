@@ -4,69 +4,41 @@ Changes to Tone Trace EQ, with the newest first.
 
 ## [2.1]
 
-### Find a frequency by listening
+### Find that sound!
 
-In 2.0, you could press **F** and tell Tone Trace which frequency you wanted to work with. That's all well and good if you know what frequency you're looking for. What if you don't?
+In 2.0, you could press **F** and tell Tone Trace which frequency you were interested in. That's all well and good if you know what frequency you're looking for. What if you don't?
 
-- Press **A** while playing audio to search for sustained peaks. If the search finds a peak, Tone Trace normally takes you to the band nearest the strongest one.
-- Press **A** again to finish early and evaluate what Tone Trace has heard so far. Press **Escape** to cancel and keep your previous results.
-- If the sound you're trying to find is particularly short, you can always grab a small sample of it and loop it.
-- Peak search can follow modest drift and vibrato. It runs only when you ask and leaves your EQ settings alone.
+Press **A** and let Tone Trace find it for you.
 
-### Explore your results
+Of course, the loudest sound in a recording isn't necessarily the one you're interested in. Press **W** to work your way from strongest to weakest, or **U** to work your way from lowest to highest frequency. Hold **Shift** with either key to go the other way. If you have Solo turned on, it'll follow you unless you've locked it.
 
-The loudest sound in a recording isn't necessarily the one you're interested in.
+Only caught a second or two of that feedback? Press **A** again to have Tone Trace [check what it's heard so far](MANUAL.md#find-a-sustained-peak).
 
-You can explore the peaks Tone Trace found in two ways. Press **W** to work your way from strongest to weakest, or **U** to work your way from lowest to highest frequency. Hold **Shift** with either key to reverse direction.
+### Automation. Finally!
 
-- Press **Shift+A** to repeat the current result without moving.
-- If Solo is active, it follows you as you explore. If Solo is locked, you can browse results without changing what you hear. Unlock Solo to hear the last peak you chose.
-- You can close the editor and pick up where you left off when you reopen it. Search results aren't saved with your project.
+Want to take a little of the edge off a vocal or tame that occasional bass buildup? Now you can automate individual bands, whether you started with a match or built your EQ from scratch.
 
-### Try a different band count
+The automation parameters follow the same layout as the interface. And with first-letter navigation to some of the most frequently used parts of Tone Trace, getting around is even easier. Simply press **H** from anywhere in the Tone Trace window to find out more.
 
-If a narrow cut rings, try fewer bands. Tone Trace keeps the strongest adjustment when several land on the same fader. A cut wins a tie with a boost. Return to the original band count to get your edits back. Moving a fader at a lower resolution replaces only the adjustments grouped on that fader.
+### What if I want to use fewer bands?
 
-### See what Tone Trace hears
+Let's say you've made a few cuts at 120 bands and you're hearing a bit of ringing. Try 80. If you liked it better at 120, go right back. Your adjustments will be there.
 
-- Zero stays in the middle of every fader. If a match puts a band beyond its usual limit, you can pull it back and still return to the original setting. Amber marks the extended end.
-- A live spectrum display shows the incoming audio during a search.
-- A separate marker shows where the measured peak falls in relation to the nearest EQ band.
-- Press **F**, enter a frequency and choose **Inspect** to examine it without moving away from the band you're working on.
+If several adjustments land on the same fader, the strongest one wins. A cut wins a tie. Change that fader and you replace only the adjustments that landed on it.
 
-### Navigation and accessibility
+### What else is new?
 
-- Two short dings tell you when Tone Trace has filled the Reference or Target capture. You can move on sooner.
-- Screen readers now have a name for the **Match and Analysis** menu as soon as it opens.
-- New instances open on the **Capture and transfer** page, ready to use as a graphic EQ.
-- Click **Match and Analysis** on the first page or press **Shift+M** from any page to open the menu.
-- In **Options**, you can adjust how prominent a peak must be and let Tone Trace determine the minimum input level automatically or specify your own in dBFS.
-- Press **Enter** or **Right Arrow** to open either submenu. Press **Enter** to choose a command.
-- Press **H** to open the revised keyboard guide.
+- During a search, you can see the incoming spectrum and just how close the peak is to the center of the nearest band.
+- The faders and Trace Curve show the full effect of a match and your edits, even when the total goes past Maximum Correction.
+- Two short dings let you know when a capture is full. You can still move on sooner.
+- Didn't quite get the Target you wanted? Choose **Match → Cancel Capture** and try again. You can keep your Reference.
+- You can turn Emergency Clip Guard on or off and automate both the switch and the ceiling. It's on by default.
+- We've spread out the work when you're using several copies of Tone Trace and fixed some problems with saving your last adjustment and rendering automation.
 
-### Automation and matching
+### A couple of things to keep in mind
 
-You can automate individual bands and Correction Resolution. The parameter list starts with Correction, then the band pages, followed by the tone settings in Options. Match commands and status messages stay in the editor.
-
-You can now turn **Confidence Tone Volume** up to **-6 dB**. It still starts at **-12 dB**. If you automated the volume in an earlier build, check the envelope before playback. The same point can now play louder.
-
-**Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
-
-To stop learning without resetting the EQ, choose **Match → Cancel Capture**. If you were learning the Target, you can use the same Reference and try again.
-
-### Other changes and fixes
-
-- If you use several copies of Tone Trace, they now spread out some of the work during playback. This can help at small buffer sizes.
-- When a host loads a match and starts rendering straight away, band automation now uses the learned fader range from the first block.
-- A new offline render could start with a little of the previous EQ. Tone Trace now starts the render with the current settings and still fades between changes during the render.
-- A fast offline render could miss band changes. Tone Trace now checks for them as it processes the audio, even when the editor is closed.
-- If you saved a project immediately after an edit, playback could start with the previous EQ. Tone Trace now finishes preparing the saved correction before playback starts.
-
-- Faders and Trace now show the full effect of a match and your edits together, even when the total goes past Maximum Correction.
-- The manual EQ graph respects the frequency limits of the rendered EQ. The Correction page gives the graph more room in smaller windows.
-- Tone Trace tells your host when you edit a band. Models saved on another computer can tolerate tiny rounding differences when restoring your edits.
-- Emergency Clip Guard now has a separate on/off switch. You can automate both the switch and the ceiling. The guard stays on by default, including when you open an older project.
-- Imported Models no longer report capture confidence when the measurements needed to determine it aren't available.
+- You can automate Correction Resolution, too. An envelope for Band 17 still controls Band 17 when you change resolution, even though it's now at a different frequency. At 16 bands, there's no Band 17. [Check your envelopes when changing resolution](MANUAL.md#automation-and-processing-cost).
+- You can now turn **Confidence Tone Volume** up to **-6 dB**. It still starts at **-12 dB**. If you've automated it, check the envelope before playback. The same point can now play louder.
 
 ## [2.0]
 
