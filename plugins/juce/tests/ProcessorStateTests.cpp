@@ -2383,10 +2383,13 @@ void testEditorTransactions()
         if (!cancel)
         {
             require(minimum->getText() == "Auto", "minimum default");
-            minimum->setText("-90oops");
-            button->onClick();
-            require(!p.peakThresholds().minimumDbfs && minimum->hasKeyboardFocus(true), "invalid minimum");
-            minimum->setText("-100 dBFS");
+            for (const auto* invalid : { "-90oops", "-90,5", "nan", "1e999", "dBFS" })
+            {
+                minimum->setText(invalid);
+                button->onClick();
+                require(!p.peakThresholds().minimumDbfs && minimum->hasKeyboardFocus(true), "invalid minimum");
+            }
+            minimum->setText("-100.5 dBFS");
             prominence->setText("0");
             button->onClick();
             require(!p.peakThresholds().minimumDbfs && prominence->hasKeyboardFocus(true), "invalid prominence");
@@ -2398,7 +2401,7 @@ void testEditorTransactions()
         p.toggleParameter(kToneNotificationsIndex).setValueNotifyingHost(cancel ? 1.f : 0.f);
         button->onClick();
         wait(160);
-        require(p.peakThresholds() == tonetrace::analysis::Thresholds{ -100, 9 }, "Options thresholds");
+        require(p.peakThresholds() == tonetrace::analysis::Thresholds{ -100.5, 9 }, "Options thresholds");
         juce::MemoryBlock saved;
         p.getStateInformation(saved);
         ToneTraceProcessor restored;

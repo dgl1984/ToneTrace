@@ -7,7 +7,8 @@
 #include "ui/ToneTraceBandPageLayout.h"
 
 #include <filesystem>
-#include <charconv>
+#include <locale>
+#include <sstream>
 
 #include <algorithm>
 #include <cmath>
@@ -341,11 +342,12 @@ private:
     {
         if (text.endsWithIgnoreCase(unit))
             text = text.dropLastCharacters(unit.length()).trimEnd();
-        const auto number = text.toStdString();
-        const auto* end = number.data() + number.size();
+        // Floating-point from_chars is unavailable on older macOS targets.
+        if (text.startsWithChar('+')) return {};
+        std::istringstream input(text.toStdString());
+        input.imbue(std::locale::classic());
         double value = 0;
-        const auto result = std::from_chars(number.data(), end, value);
-        if (result.ec != std::errc{} || result.ptr != end) return {};
+        if (!(input >> std::noskipws >> value) || !input.eof() || !std::isfinite(value)) return {};
         return value;
     }
 

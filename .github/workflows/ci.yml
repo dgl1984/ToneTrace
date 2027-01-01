@@ -152,6 +152,23 @@ jobs:
           cat "$RUNNER_TEMP/au-components.txt"
           set -o pipefail
           auval -v aufx TTRE Lane 2>&1 | tee AU_VALIDATION_LOG.txt
+      - name: Validate installed VST3
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip -o "$RUNNER_TEMP/pluginval.zip"
+          echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  $RUNNER_TEMP/pluginval.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/pluginval.zip" -d "$RUNNER_TEMP/pluginval"
+          "$RUNNER_TEMP/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --validate '/Library/Audio/Plug-Ins/VST3/Tone Trace EQ.vst3' 2>&1 | tee build-macos/pluginval.log
+      - name: Validate installed CLAP
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/clap-validator.zip"
+          curl --fail --location --retry 3 https://github.com/free-audio/clap-validator/releases/download/0.4.1/clap-validator-0.4.1-127-g152b982-macos-universal.zip -o "$archive"
+          echo "bbec8cd7d18274e549d5d8c12ece3cec54be966129388dd2e742b9957f2ba9f1  $archive" | shasum -a 256 -c -
+          unzip -p "$archive" '*.tar.gz' | tar -xz -C "$RUNNER_TEMP" binaries/clap-validator
+          plugin="/Library/Audio/Plug-Ins/CLAP/Tone Trace EQ.clap"
+          codesign --verify --strict --deep "$plugin"
+          "$RUNNER_TEMP/binaries/clap-validator" validate --jobs 1 "$plugin" 2>&1 | tee build-macos/clap-validation.log
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
@@ -159,6 +176,7 @@ jobs:
           path: |
             BUILD_MACOS_LOG.txt
             AU_VALIDATION_LOG.txt
+            build-macos/*.log
             build-macos/Testing/Temporary/LastTest.log
           retention-days: 7
 
