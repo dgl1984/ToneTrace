@@ -92,6 +92,10 @@ CorrectionResult CorrectionController::replaceRendererLocked(int sampleRate, std
         RealtimeConvolverConfig config;
         config.sampleRate = sampleRate;
         config.channels = channels;
+        // Keep the per-sample direct filter short. Larger tail partitions at
+        // high rates limit the number of FFT blocks in a fixed-duration IR.
+        config.directHeadFrames = 64;
+        config.earlyTailEndFrames = sampleRate <= 48000 ? 512 : 1024;
         auto replacement = std::make_unique<HeadlessPluginCore>(config);
 
         if (preserved != nullptr)

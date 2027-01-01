@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -58,12 +59,76 @@ tonetrace::CaptureDiagnostics diagnosticsFor(const tonetrace::AudioBuffer& audio
     d.clippedSamples = clipped;
     return d;
 }
+
+void checkRendererAgainstDefault(int rate)
+{
+    using namespace tonetrace;
+    RealtimeConvolverConfig config;
+    config.sampleRate = rate;
+    HeadlessPluginCore reference(config);
+    jucebridge::CorrectionController controller;
+    require(controller.prepare(rate, 2).accepted, "renderer comparison prepare failed");
+
+    std::mt19937 noise(31);
+    std::uniform_real_distribution<float> sample(-0.25f, 0.25f);
+    float input[2][1024], expected[2][1024], actual[2][1024];
+    const float* in[] { input[0], input[1] };
+    float* out[] { actual[0], actual[1] };
+    float* ref[] { expected[0], expected[1] };
+    float peak = 0.0f;
+    // Start with a cut, switch to a boost, then return to flat.
+    for (int bands : { 30, 120, 60 })
+    {
+        jucebridge::CorrectionSettings settings;
+        settings.resolution = bands;
+        settings.manualGains.resize(bands);
+        if (bands != 60)
+        {
+            settings.manualGains[bands / 2] = bands == 30 ? -12.0 : 6.0;
+            settings.manualGains[bands / 3] = 3.0;
+        }
+        IrRenderSettings render;
+        render.sampleRate = rate;
+        render.rangeLowHz = settings.rangeLowHz;
+        render.rangeHighHz = settings.rangeHighHz;
+        render.manualGains = settings.manualGains;
+        require(reference.commitManualCorrection(render).accepted &&
+                controller.commitManualCorrection(settings).accepted, "renderer comparison commit failed");
+
+        // Cross both partition boundaries with irregular buffers during fades.
+        for (int total = 0; total < rate / 4;)
+        {
+            for (int frames : { 1, 32, 513, 1024 })
+            {
+                for (auto& channel : input)
+                    std::generate_n(channel, frames, [&] { return sample(noise); });
+                reference.process(in, ref, 2, frames);
+                controller.process(in, out, 2, frames);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < frames; ++i)
+                    {
+                        const float delta = std::abs(actual[ch][i] - expected[ch][i]);
+                        require(std::isfinite(delta), "non-finite renderer difference");
+                        peak = std::max(peak, delta);
+                    }
+                total += frames;
+            }
+        }
+        reference.collectRetiredKernels();
+        controller.collectRetiredKernels();
+    }
+    std::cout << rate << " Hz peak renderer difference " << peak << '\n';
+    require(peak < 1.0f / 65536, "renderer difference reached half a 16-bit step");
+}
 }
 
 int main()
 {
     using namespace tonetrace;
     using namespace tonetrace::jucebridge;
+
+    for (int sampleRate : { 44100, 48000, 96000, 192000 })
+        checkRendererAgainstDefault(sampleRate);
 
     constexpr int rate = 48000;
     CorrectionController controller;
