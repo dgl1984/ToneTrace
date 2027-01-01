@@ -181,6 +181,7 @@ public:
 
 private:
     friend class ToneTraceEditor;
+    friend struct ToneTraceBandTestAccess;
     tonetrace::analysis::Thresholds peakThresholds_; // guarded by manualStateMutex_
     tonetrace::analysis::Tap peakTap_;
     // Message-thread only. Survives editor recreation, never saved in project state.
@@ -284,7 +285,7 @@ private:
     friend juce::Range<float> toneTraceBandLimits(const juce::AudioProcessorParameter&);
     class BandParameter;
     std::array<BandParameter*, 120> bandParameters_ {};
-    std::mutex bandCommitMutex_; // control, save and offline bounce only
+    std::mutex bandCommitMutex_; // editor, control, save and offline bounce only
     std::atomic<bool> deferredRebuild_ { false };
     std::atomic<bool> bandWritesPending_ { false };
     std::atomic<bool> bandDisplayDirty_ { true };
@@ -390,6 +391,9 @@ private:
         std::vector<double> low, high;
         void retain(const ToneTraceBandDisplayState&, std::size_t);
     };
+    ToneTraceBandDisplayState bandDisplayFor(const tonetrace::ProfileSnapshot*) const;
+    enum class BandWriteMode { Commit, Preview };
+    bool applyBandWrites(const ToneTraceBandDisplayState&, std::vector<double>&, FaderExtensions&, BandWriteMode);
     FaderExtensions extensions_; // guarded by manualStateMutex_
     std::optional<tonetrace::SpectrumCapture> importedReference_;
     std::optional<tonetrace::SpectrumCapture> importedTarget_;

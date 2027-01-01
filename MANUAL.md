@@ -587,6 +587,8 @@ Suppose a guitar sounds fine until the chorus, where one note jumps out at you. 
 2. Open your host’s automation list for Tone Trace. You’ll find **Correction** first, then the bands in groups of ten, followed by **Options**. Look for the band number and check the frequency.
 3. Set the envelope to the original fader value before the chorus, the lower value during it and the original value again afterward. If the match had that band at −4 dB and you took it down another 3 dB, use **−4, −7 and −4 dB**. Going back to 0 dB would take out the original cut as well.
 
+**Why did the fader move back when I let go?** If you’ve already automated that band, your host may have picked up where the envelope left off. Check the track’s automation mode. Your host decides when to read the envelope and when to write your changes in modes such as Touch and Latch.
+
 In REAPER with OSARA, press **P** with the track focused to check the parameter name and value. Inside the Tone Trace editor, **P** takes you to the biggest boost.
 
 If you hear “Band 2 gain, 25.4 Hz, −3 dB”, you’re adjusting the gain. The frequency tells you which part of the sound you’re changing. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.

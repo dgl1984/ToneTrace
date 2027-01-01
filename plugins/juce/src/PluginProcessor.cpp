@@ -249,21 +249,28 @@ public:
         return end != start && *end == 0 && std::isfinite(parsed) && parsed >= range.start && parsed <= range.end
             ? convertTo0to1(parsed) : getValue();
     }
-    std::optional<double> take(int count)
+    std::optional<double> readRequest(int count, BandWriteMode mode)
     {
-        const auto request = pending.exchange(0);
+        const auto request = mode == BandWriteMode::Commit ? pending.exchange(0) : pending.load();
         if (!request || int(request >> 20) != count) return {};
         return decode(request);
     }
-    bool publish(double db, bool gesture)
+    bool publish(double db)
     {
         const float next = convertTo0to1(static_cast<float>(db));
-        if (!gesture) return value.exchange(next) != next;
-        beginChangeGesture();
+        return value.exchange(next) != next;
+    }
+    float publishGestureValue(double db)
+    {
+        const float next = convertTo0to1(static_cast<float>(db));
         value.store(next);
+        return next;
+    }
+    void notifyGesture(float next)
+    {
+        beginChangeGesture();
         sendValueChangedMessageToListeners(next);
         endChangeGesture();
-        return true;
     }
 private:
     static float decode(unsigned request) { return (int(request & 0xfffff) - 240000) / 1000.f; }
@@ -1231,8 +1238,12 @@ void ToneTraceProcessor::FaderExtensions::retain(const ToneTraceBandDisplayState
 
 ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
 {
+    return bandDisplayFor(profileSnapshotCopy().get());
+}
+
+ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayFor(const tonetrace::ProfileSnapshot* snapshot) const
+{
     ToneTraceBandDisplayState state;
-    const auto snapshot = profileSnapshotCopy();
     const auto settings = graphRenderSettings();
     const auto count = settings.manualGains.size();
     static const auto flat = tonetrace::jucebridge::manualBase(1);
@@ -1245,8 +1256,8 @@ ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
     state.finalDb.reserve(count);
     for (std::size_t i = 0; i < count; ++i)
     {
-        const double hz = tonetrace::jucebridge::bandFrequencyHz(snapshot.get(), i, count);
-        const auto at = tonetrace::jucebridge::bandCorrection(snapshot.get(), settings, state.limitDb, hz);
+        const double hz = tonetrace::jucebridge::bandFrequencyHz(snapshot, i, count);
+        const auto at = tonetrace::jucebridge::bandCorrection(snapshot, settings, state.limitDb, hz);
         state.frequenciesHz.push_back(hz);
         state.automaticDb.push_back(at.automaticDb);
         state.finalDb.push_back(faderTotalDb(at, settings.manualGains[i]));
@@ -1267,6 +1278,7 @@ ToneTraceBandDisplayState ToneTraceProcessor::bandDisplayState() const
 
 juce::Result ToneTraceProcessor::setBandValueDb(std::size_t index, double finalDb, int expectedResolution)
 {
+    std::unique_lock<std::mutex> transaction(bandCommitMutex_);
     if (analysisBusy())
         return juce::Result::fail("Analysis in progress. Try the band edit again when it finishes.");
     const int count = bandCount();
@@ -1284,21 +1296,37 @@ juce::Result ToneTraceProcessor::setBandValueDb(std::size_t index, double finalD
         return juce::Result::fail("Band outside the correction range. Previous value kept.");
     const auto desired = bands.editRange(index).clipValue(finalDb);
     const double trim = std::clamp(desired - bands.automaticDb[index], -120.0, 120.0);
+    auto& band = *bandParameters_[index];
+    // Only a valid gesture supersedes the preceding host request. A write
+    // arriving after this exchange belongs to the next control tick.
+    const auto previous = band.readRequest(count, BandWriteMode::Commit);
+    bool changed = false;
     {
         const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        if (!masked && std::abs(desired - bands.finalDb[index]) < 2.0e-12) return juce::Result::ok();
-        if (masked && (sourceBands_.empty() || (sourceBands_.size() == bands.finalDb.size()
-                                              && sourceBands_[index] == 0.0))) return juce::Result::ok();
-        auto edited = sourceBands_;
-        tonetrace::jucebridge::editBand(edited, bands.finalDb.size(), index, trim);
-        if (edited == sourceBands_) return juce::Result::ok();
-        extensions_.retain(bands, index);
-        sourceBands_ = std::move(edited);
+        const bool needsEdit = masked
+            ? !sourceBands_.empty() && (sourceBands_.size() != bands.finalDb.size() || sourceBands_[index] != 0.0)
+            : std::abs(desired - bands.finalDb[index]) >= 2.0e-12;
+        if (needsEdit)
+        {
+            auto edited = sourceBands_;
+            tonetrace::jucebridge::editBand(edited, bands.finalDb.size(), index, trim);
+            if (edited != sourceBands_)
+            {
+                extensions_.retain(bands, index);
+                sourceBands_ = std::move(edited);
+                changed = true;
+            }
+        }
     }
-    bandParameters_[index]->take(0);
-    bandParameters_[index]->setLimits(bands.editRange(index));
-    bandParameters_[index]->publish(desired, true);
-    queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+    if (!changed && (!previous || std::abs(*previous - desired) < 0.0005))
+        return juce::Result::ok();
+
+    band.setLimits(bands.editRange(index));
+    const float next = band.publishGestureValue(desired);
+    if (changed) queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+    // A host may synchronously save or send another value during a gesture.
+    transaction.unlock();
+    band.notifyGesture(next);
     return juce::Result::ok();
 }
 
@@ -2278,7 +2306,7 @@ void ToneTraceProcessor::clearBandAutomation()
     const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
     bandWritesPending_.store(false);
     deferredRebuild_.store(false);
-    for (auto* band : bandParameters_) band->take(0);
+    for (auto* band : bandParameters_) band->readRequest(0, BandWriteMode::Commit);
     bandDisplayDirty_.store(true);
 }
 
@@ -2287,36 +2315,44 @@ bool ToneTraceProcessor::consumeBandAutomation()
     // Caller owns bandCommitMutex_.
     if (!bandWritesPending_.exchange(false)) return false;
     const auto bands = bandDisplayState();
+    const std::lock_guard<std::mutex> lock(manualStateMutex_);
+    const bool changed = applyBandWrites(bands, sourceBands_, extensions_, BandWriteMode::Commit);
+    if (changed) bumpReportRevision();
+    return changed;
+}
+
+bool ToneTraceProcessor::applyBandWrites(const ToneTraceBandDisplayState& bands,
+                                         std::vector<double>& source, FaderExtensions& extensions,
+                                         BandWriteMode mode)
+{
     const int count = static_cast<int>(bands.finalDb.size());
     bool changed = false;
+    for (int i = 0; i < int(bandParameters_.size()); ++i)
     {
-        const std::lock_guard<std::mutex> lock(manualStateMutex_);
-        for (int i = 0; i < int(bandParameters_.size()); ++i)
-        {
-            const auto requested = bandParameters_[i]->take(count);
-            if (!requested) continue;
-            const bool masked = bands.outsideRange(bands.frequenciesHz[i]);
-            const double db = masked ? bands.finalDb[i] : bands.editRange(i).clipValue(*requested);
-            // A controller may have cached the requested value even when
-            // clipping or masking leaves the audible setting unchanged.
-            // Wrappers compare the next event with getValue(). Keep the
-            // accepted value current even without message-thread dispatch.
-            if (bandParameters_[i]->publish(db, false) || std::abs(*requested - db) >= 0.0005)
-                hostBandRefresh_.store(true);
-            if (masked) continue;
-            if (std::abs(db - bands.finalDb[i]) < 0.0005) continue;
-            extensions_.retain(bands, i);
-            tonetrace::jucebridge::editBand(sourceBands_, bands.finalDb.size(), i,
-                std::clamp(db - bands.automaticDb[i], -120.0, 120.0));
-            changed = true;
-        }
+        const auto requested = bandParameters_[i]->readRequest(count, mode);
+        if (!requested) continue;
+        const bool masked = bands.outsideRange(bands.frequenciesHz[i]);
+        const double db = masked ? bands.finalDb[i] : bands.editRange(i).clipValue(*requested);
+        // A controller may have cached the requested value even when
+        // clipping or masking leaves the audible setting unchanged.
+        // Wrappers compare the next event with getValue(). Keep the
+        // accepted value current even without message-thread dispatch.
+        if (mode == BandWriteMode::Commit
+            && (bandParameters_[i]->publish(db) || std::abs(*requested - db) >= 0.0005))
+            hostBandRefresh_.store(true);
+        if (masked) continue;
+        if (std::abs(db - bands.finalDb[i]) < 0.0005) continue;
+        extensions.retain(bands, i);
+        tonetrace::jucebridge::editBand(source, bands.finalDb.size(), i,
+            std::clamp(db - bands.automaticDb[i], -120.0, 120.0));
+        changed = true;
     }
-    if (changed) bumpReportRevision();
     return changed;
 }
 
 void ToneTraceProcessor::publishBandValues()
 {
+    std::unique_lock<std::mutex> transaction(bandCommitMutex_);
     const auto settings = currentObservedCorrectionSettings();
     const bool refresh = hostBandRefresh_.exchange(false);
     if (!bandDisplayDirty_.exchange(false) && !refresh && settings == publishedSettings_) return;
@@ -2336,9 +2372,10 @@ void ToneTraceProcessor::publishBandValues()
         auto& band = *bandParameters_[i];
         metadata |= band.setLimits(i < count ? bands.editRange(i) : juce::Range<double>(-60, 60));
         metadata |= band.setFrequency(i < count ? bands.frequencyText(i) : juce::String());
-        values |= band.publish(i < count ? bands.finalDb[i] : 0.0, false);
+        values |= band.publish(i < count ? bands.finalDb[i] : 0.0);
     }
     publishedBandCount_ = count;
+    transaction.unlock();
     if (metadata || values || refresh)
         updateHostDisplay(juce::AudioProcessorListener::ChangeDetails().withParameterInfoChanged(true));
 }
@@ -2783,6 +2820,28 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
     // Hosts can save immediately after a parameter flush, before the next
     // control tick. Commit pending faders before serialising the source grid.
     consumeCorrectionSettingChanges();
+    std::unique_lock<std::mutex> transaction(bandCommitMutex_);
+    // If state arrived before prepareToPlay, preserve that exact validated core
+    // snapshot. Otherwise the controller's cache returns the last validated
+    // profile immediately, even if a new analysis is currently in progress.
+    const bool preview = bandWritesPending_.load();
+    std::unique_ptr<tonetrace::ProfileSnapshot> profile;
+    std::string coreState;
+    std::optional<tonetrace::IrRenderSettings> appliedManual;
+    {
+        const std::lock_guard<std::mutex> lock(pendingStateMutex_);
+        coreState = pendingCoreState_;
+        appliedManual = pendingManual_;
+        if (preview && pendingProfile_) profile = std::make_unique<tonetrace::ProfileSnapshot>(*pendingProfile_);
+    }
+    if (coreState.empty())
+        coreState = correctionController_.saveProjectState(&appliedManual, preview ? &profile : nullptr);
+
+    const bool learned = preview ? profile != nullptr : profileActive();
+    const auto count = static_cast<std::size_t>(bandCount());
+    const double limit = learned ? graphMaximumCorrectionDb() : 60.0;
+    std::vector<double> source;
+    FaderExtensions extensions;
     juce::ValueTree state("ToneTraceJuce11State");
     state.setProperty("schema", kStateSchemaVersion, nullptr);
     for (const auto& record : stateParameters_)
@@ -2801,30 +2860,26 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
                  << soloSelection_.first << ' ' << soloSelection_.count << ' ' << soloSelection_.locked;
             state.setProperty("soloSelection", juce::String(solo.str()), nullptr);
         }
-        const auto count = static_cast<std::size_t>(bandCount());
-        if (extensions_.low.size() == count && extensions_.limit == (profileActive() ? graphMaximumCorrectionDb() : 60.0))
-        {
-            state.setProperty("faderLimit", extensions_.limit, nullptr);
-            state.setProperty("faderLow", serializeManualGains(extensions_.low), nullptr);
-            state.setProperty("faderHigh", serializeManualGains(extensions_.high), nullptr);
-        }
-        state.setProperty("manualGains", serializeManualGains(
-            tonetrace::jucebridge::projectBands(sourceBands_, count)), nullptr);
-        if (!sourceBands_.empty() && count != sourceBands_.size())
-            state.setProperty("sourceBands", serializeManualGains(sourceBands_), nullptr);
+        source = sourceBands_;
+        extensions = extensions_;
     }
+    // During analysis the worker owns the next match. Save against the
+    // cached match without draining the requests waiting for its successor.
+    if (preview)
+        applyBandWrites(bandDisplayFor(profile.get()), source, extensions, BandWriteMode::Preview);
+    transaction.unlock();
 
-    // If state arrived before prepareToPlay, preserve that exact validated core
-    // snapshot. Otherwise the controller's cache returns the last validated
-    // profile immediately, even if a new analysis is currently in progress.
-    std::string coreState;
-    std::optional<tonetrace::IrRenderSettings> appliedManual;
+    if (extensions.low.size() == count && extensions.limit == limit)
     {
-        const std::lock_guard<std::mutex> lock(pendingStateMutex_);
-        coreState = pendingCoreState_;
-        appliedManual = pendingManual_;
+        state.setProperty("faderLimit", extensions.limit, nullptr);
+        state.setProperty("faderLow", serializeManualGains(extensions.low), nullptr);
+        state.setProperty("faderHigh", serializeManualGains(extensions.high), nullptr);
     }
-    if (coreState.empty()) coreState = correctionController_.saveProjectState(&appliedManual);
+    state.setProperty("manualGains", serializeManualGains(
+        tonetrace::jucebridge::projectBands(source, count)), nullptr);
+    if (!source.empty() && count != source.size())
+        state.setProperty("sourceBands", serializeManualGains(source), nullptr);
+
     if (appliedManual)
         state.setProperty("appliedManual", juce::String(serializeAppliedManual(appliedManual)), nullptr);
     state.setProperty("coreState",
@@ -3148,7 +3203,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         const bool active = i < restoredBands.finalDb.size();
         bandParameters_[i]->setLimits(active ? restoredBands.editRange(i) : juce::Range<double>(-60, 60));
         bandParameters_[i]->setFrequency(active ? restoredBands.frequencyText(i) : juce::String());
-        bandParameters_[i]->publish(active ? restoredBands.finalDb[i] : 0.0, false);
+        bandParameters_[i]->publish(active ? restoredBands.finalDb[i] : 0.0);
     }
     sendChangeMessage();
     return true;

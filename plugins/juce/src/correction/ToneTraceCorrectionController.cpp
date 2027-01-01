@@ -406,9 +406,12 @@ CorrectionResult CorrectionController::restoreProjectState(
     }
 }
 
-std::string CorrectionController::saveProjectState(std::optional<IrRenderSettings>* manual) const
+std::string CorrectionController::saveProjectState(
+    std::optional<IrRenderSettings>* manual, std::unique_ptr<ProfileSnapshot>* profile) const
 {
     const std::lock_guard<std::mutex> lock(stateCacheMutex_);
+    if (profile != nullptr)
+        *profile = cachedSnapshot_ ? std::make_unique<ProfileSnapshot>(*cachedSnapshot_) : nullptr;
     if (manual != nullptr) *manual = cachedManual_;
     return cachedProjectState_;
 }

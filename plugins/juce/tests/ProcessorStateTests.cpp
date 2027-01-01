@@ -23,6 +23,14 @@
 #include <thread>
 #include <sstream>
 
+struct ToneTraceBandTestAccess
+{
+    static void setAnalysisBusy(ToneTraceProcessor& processor, bool busy)
+    {
+        processor.analysisBusy_.store(busy);
+    }
+};
+
 namespace tonetrace::analysis
 {
 struct TapTestAccess
@@ -1352,8 +1360,78 @@ void testTransferParity()
     recapture.releaseResources();
 }
 
+void testBandEditOrdering()
+{
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 256);
+    auto& band = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+    const auto save = [&]
+    {
+        juce::MemoryBlock state;
+        p.getStateInformation(state);
+        ToneTraceProcessor restored;
+        restored.prepareToPlay(48000, 256);
+        restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+        return restored.bandValueDb(16);
+    };
+
+    // Hold the analysis gate deterministically, independent of worker speed.
+    ToneTraceBandTestAccess::setAnalysisBusy(p, true);
+    band.setValue(band.convertTo0to1(-7));
+    const double saved = save();
+    ToneTraceBandTestAccess::setAnalysisBusy(p, false);
+    require(near(saved, -7), "save during analysis lost pending host gain");
+    require(near(p.bandValueDb(16), 0) && near(save(), -7), "save consumed a deferred host edit");
+
+    band.setValue(band.convertTo0to1(-9));
+    require(p.setBandValueDb(16, -7).wasOk() && near(save(), -7),
+            "older host write overrode editor returning to the current value");
+    band.setValue(band.convertTo0to1(-3));
+    require(p.setBandValueDb(16, 0, 120).failed() && near(save(), -3),
+            "rejected editor gesture discarded a host edit");
+
+    struct Host final : juce::AudioProcessorListener
+    {
+        int begins = 0, ends = 0;
+        juce::MemoryBlock state;
+        void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*, int) override { ++begins; }
+        void audioProcessorParameterChangeGestureEnd(juce::AudioProcessor*, int) override { ++ends; }
+        void audioProcessorChanged(juce::AudioProcessor*, const ChangeDetails&) override {}
+        void audioProcessorParameterChanged(juce::AudioProcessor* processor, int index, float) override
+        {
+            if (index != 27) return;
+            auto& parameter = dynamic_cast<juce::RangedAudioParameter&>(*processor->getParameters()[index]);
+            parameter.setValue(parameter.convertTo0to1(-2));
+            processor->getStateInformation(state);
+        }
+    } host;
+    p.addListener(&host);
+    const auto result = p.setBandValueDb(16, -5);
+    p.removeListener(&host);
+    require(result.wasOk() && host.begins == 1 && host.ends == 1 && host.state.getSize() > 0
+            && near(p.bandValueDb(16), -2) && near(save(), -2),
+            "reentrant host write lost or editor gesture unbalanced");
+
+    auto model = flatFrozenModel();
+    model.nodes[1] = { 1000.0, -4.0, 1.0 };
+    require(p.importModel(model).ok, "cannot set up learned save");
+    waitForCorrection(p);
+    ToneTraceBandTestAccess::setAnalysisBusy(p, true);
+    band.setValue(band.convertTo0to1(3));
+    const double learned = save();
+    ToneTraceBandTestAccess::setAnalysisBusy(p, false);
+    require(near(learned, 3) && near(save(), 3), "deferred gain counted the learned curve twice");
+
+    p.setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, 1500);
+    band.setValue(band.convertTo0to1(-5));
+    require(near(save(), 0), "masked host gain leaked through the correction range");
+    p.setContinuousFromUi(tonetrace::product::kCorrectionRangeLowIndex, 20);
+    require(near(save(), 3), "masked host gain replaced a stored trim");
+}
+
 void testBandAutomation()
 {
+    testBandEditOrdering();
     using namespace tonetrace::product;
     ToneTraceProcessor p;
     p.prepareToPlay(48000, 256);

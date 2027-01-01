@@ -85,7 +85,9 @@ public:
     CorrectionResult restoreProjectState(const std::string& bytes,
                                          const std::optional<IrRenderSettings>& manual = {});
 
-    [[nodiscard]] std::string saveProjectState(std::optional<IrRenderSettings>* manual = nullptr) const;
+    [[nodiscard]] std::string saveProjectState(
+        std::optional<IrRenderSettings>* manual = nullptr,
+        std::unique_ptr<ProfileSnapshot>* profile = nullptr) const;
     [[nodiscard]] bool hasProfile() const;
     [[nodiscard]] int sampleRate() const noexcept { return sampleRate_; }
     [[nodiscard]] std::unique_ptr<ProfileSnapshot> snapshotCopy(
