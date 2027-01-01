@@ -122,6 +122,10 @@ public:
     [[nodiscard]] bool referenceReady() const noexcept { return referenceReady_.load(std::memory_order_acquire); }
     [[nodiscard]] bool captureActive() const noexcept;
     bool cancelCapture();
+    [[nodiscard]] bool renderingOffline() const noexcept
+    {
+        return offlineRendering_.load() && offlineStarted_.load();
+    }
     [[nodiscard]] bool targetReady() const noexcept { return targetCorrectable_.load(std::memory_order_acquire); }
     [[nodiscard]] std::size_t captureStorageBytes() const noexcept
     {
@@ -202,13 +206,15 @@ private:
     };
 
     static constexpr double kGainSmoothingSeconds = 0.020;
-    static constexpr int kStateSchemaVersion = 4;
+    static constexpr int kStateSchemaVersion = 5;
     static constexpr int kControlTimerHz = 20;
 
     void timerCallback() override;
     void consumeMatchModeChange();
     void consumeDeferredWorkflowCommand();
-    void consumeCorrectionSettingChanges();
+    bool consumeCorrectionSettingChanges(bool deferRebuild = false);
+    void settleOfflineCorrection();
+    bool waitForCorrectionWorker();
     void handleWorkflowCommand(int step);
     void performConfirmedReset();
     void executePendingAudioCommand() noexcept;
@@ -220,8 +226,6 @@ private:
     void startConfidenceTone(int oldLevel, int newLevel) noexcept;
     void renderGeneratedTone(float* const* output, std::size_t channels,
                                 std::size_t count) noexcept;
-    void applyGlobalBypass(float* const* wet, const float* const* dry,
-                           std::size_t channels, std::size_t count) noexcept;
     void resetPublishedCaptureStateForCommand(tonetrace::capture::WorkflowPhase phase,
                                                tonetrace::capture::Status status) noexcept;
     void resetWorkflowToReadyForStateLoad();
@@ -231,7 +235,7 @@ private:
     void bumpReportRevision() noexcept;
     friend void toneTraceFinishClapFlush(juce::AudioProcessor&);
     void publishBandValues();
-    void consumeBandAutomation();
+    bool consumeBandAutomation();
     void clearBandAutomation();
     void setWorkflowStepFromEngine(int step);
     void ensureCaptureCapacityForMode(tonetrace::capture::MatchMode mode);
@@ -279,7 +283,8 @@ private:
     friend juce::Range<float> toneTraceBandLimits(const juce::AudioProcessorParameter&);
     class BandParameter;
     std::array<BandParameter*, 120> bandParameters_ {};
-    std::mutex bandCommitMutex_; // control thread and project save only
+    std::mutex bandCommitMutex_; // control, save and offline bounce only
+    std::atomic<bool> deferredRebuild_ { false };
     std::atomic<bool> bandWritesPending_ { false };
     std::atomic<bool> bandDisplayDirty_ { true };
     std::atomic<bool> hostBandRefresh_ { false };
@@ -303,6 +308,9 @@ private:
     std::atomic<double> pendingNavigationToHz_ { 0.0 };
     std::atomic<double> pendingNavigationDurationMs_ { 0.0 };
     std::atomic<bool> hostProcessingActive_ { false };
+    // Only the offline processing thread tracks transitions it has started.
+    std::atomic<bool> offlineStarted_ { false };
+    bool waitingForRetirement_ = false;
     std::atomic<bool> offlineRendering_ { false };
     tonetrace::platform::StoppedTransportTone stoppedTransportTone_;
     juce::AudioBuffer<float> dryBuffer_;
@@ -347,8 +355,7 @@ private:
     std::atomic<tonetrace::capture::WorkflowPhase> phaseBeforeReset_ {
         tonetrace::capture::WorkflowPhase::Ready };
 
-    // Released correction engine. process() is audio-thread-only; analysis,
-    // rebuild, state, and kernel reclamation stay on control/worker threads.
+    // Realtime processing never waits for a rebuild or reclaims a kernel.
     tonetrace::jucebridge::CorrectionController correctionController_;
     std::atomic<bool> hasProfile_ { false };
     std::atomic<double> tailSeconds_ { 0.0 };
@@ -356,6 +363,7 @@ private:
     std::thread analysisThread_;
     std::mutex analysisMutex_;
     std::condition_variable analysisCv_;
+    std::condition_variable correctionReady_;
     std::optional<AnalysisJob> pendingAnalysisJob_;
     bool analysisThreadExit_ = false; // guarded by analysisMutex_
     std::atomic<bool> analysisBusy_ { false };
@@ -364,8 +372,7 @@ private:
     std::atomic<std::uint64_t> reportRevision_ { 1 };
     std::uint64_t publishedReportRevision_ = 0; // message thread only
 
-    // Message-thread observation used to coalesce profile rebuilds when retained
-    // captures are reinterpreted after Correct/Freeze.
+    // Last queued settings shared by the control timer and offline processor.
     std::atomic<int> lastObservedMatchModeIndex_ { 1 };
     std::array<std::atomic<double>, 7> lastObservedCorrectionSettings_ {};
     enum class RebuildState { settled, pending, failed };

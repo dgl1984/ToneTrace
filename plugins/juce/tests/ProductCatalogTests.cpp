@@ -82,6 +82,8 @@ int main()
             "sharpness exact parser");
     require(parseContinuous(toneLevel, "Off", value) && std::abs(value + 60.0) < 1.0e-9,
             "tone level Off parser");
+    require(parseContinuous(toneLevel, "-6", value) && value == -6.0
+            && !parseContinuous(toneLevel, "-5.9", value), "tone level upper limit");
 
     require(kImplementedToggleControls[kToneNotificationsIndex] == findReleasedParameterById(240),
             "Tone Notifications toggle mapping");

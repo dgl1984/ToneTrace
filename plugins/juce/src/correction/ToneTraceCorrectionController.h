@@ -97,6 +97,8 @@ public:
                  std::size_t channelCount,
                  std::size_t frames) noexcept;
 
+    // Only call during processing, when the host guarantees a prepared core.
+    [[nodiscard]] bool hasRetiredKernel() const noexcept { return core_ && core_->hasRetiredKernel(); }
     void collectRetiredKernels() noexcept;
     void resetAudio() noexcept;
 

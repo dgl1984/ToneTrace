@@ -48,11 +48,16 @@ If a narrow cut rings, try fewer bands. Tone Trace keeps the strongest adjustmen
 
 You can automate individual bands and Correction Resolution. The parameter list starts with Correction, then the band pages, followed by the tone settings in Options. Match commands and status messages stay in the editor.
 
+You can now turn **Confidence Tone Volume** up to **-6 dB**. It still starts at **-12 dB**. If you automated the volume in an earlier build, check the envelope before playback. The same point can now play louder.
+
 **Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
 
 To stop learning without resetting the EQ, choose **Match → Cancel Capture**. If you were learning the Target, you can use the same Reference and try again.
 
 ### Other changes and fixes
+
+- A fast offline render could miss band changes. Tone Trace now checks for them as it processes the audio, even when the editor is closed.
+- If you saved a project immediately after an edit, playback could start with the previous EQ. Tone Trace now finishes preparing the saved correction before playback starts.
 
 - Faders and Trace now show the full effect of a match and your edits together, even when the total goes past Maximum Correction.
 - The manual EQ graph respects the frequency limits of the rendered EQ. The Correction page gives the graph more room in smaller windows.

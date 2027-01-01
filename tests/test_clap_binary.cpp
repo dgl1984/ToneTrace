@@ -154,7 +154,8 @@ int main(int argc, char** argv) {
         };
 
         State saved;
-        for (int pass = 0; pass < 12; ++pass) {
+        std::array<std::vector<float>, 3> realtimeOutput;
+        for (int pass = 0; pass < 18; ++pass) {
             Instance instance {factory->create_plugin(factory, &host, desc->id), hostData};
             require(instance.p != nullptr, "create_plugin failed");
             require(instance.p->init(instance.p), "plugin init failed");
@@ -195,6 +196,9 @@ int main(int argc, char** argv) {
                 const std::string group = i < 11 ? "Correction" : band
                     ? "Bands " + std::to_string(first) + "-" + std::to_string(first + 9) : "Options";
                 require(group == info.module, "CLAP parameter group");
+                if (info.id == 250)
+                    require(info.min_value == -60 && info.max_value == -6 && std::abs(info.default_value + 12) < 0.001,
+                            "CLAP tone level range or default");
                 if (info.id == 260) require(info.flags & CLAP_PARAM_IS_BYPASS, "missing host bypass");
                 if (info.id == 280)
                     require(info.min_value == 0 && info.max_value == 1 && info.default_value == 1
@@ -245,9 +249,12 @@ int main(int argc, char** argv) {
                 require(params->get_value(instance.p, bypassId, &val) && std::abs(val - 1.0) < 0.05, "state restore bypass mismatch");
             }
 
+            // Exercise bypass and the wet path at each rate in both modes.
+            const bool wet = pass >= 12;
+            if (wet) parameter(instance, params, bypassId, 0.0);
             const auto* render = static_cast<const clap_plugin_render_t*>(
                 instance.p->get_extension(instance.p, CLAP_EXT_RENDER));
-            const bool offline = (pass % 2) != 0;
+            const bool offline = wet ? pass >= 15 : (pass % 2) != 0;
             require(render && render->set(instance.p, offline ? CLAP_RENDER_OFFLINE : CLAP_RENDER_REALTIME),
                     "CLAP render mode rejected");
             const double rate = std::array<double, 3>{44100.0, 48000.0, 96000.0}[pass % 3];
@@ -273,12 +280,58 @@ int main(int argc, char** argv) {
                 proc.in_events = &noEvents; proc.out_events = &outputEvents;
                 require(instance.p->process(instance.p, &proc) != CLAP_PROCESS_ERROR, "CLAP process failed");
                 for (uint32_t n = 0; n < frames; ++n) {
-                    require(outL[n] == inL[n] && outR[n] == inR[n],
-                            "restored bypass did not preserve dry audio");
+                    if (!wet) {
+                        require(outL[n] == inL[n] && outR[n] == inR[n],
+                                "restored bypass did not preserve dry audio");
+                        continue;
+                    }
+                    require(std::isfinite(outL[n]) && outL[n] == outR[n], "invalid stereo wet output");
+                    auto& reference = realtimeOutput[pass % 3];
+                    if (offline)
+                        require(std::abs(reference.at(clock + n) - outL[n]) < 1.0e-5f,
+                                "offline EQ differs from realtime");
+                    else
+                        reference.push_back(outL[n]);
                 }
                 clock += frames;
             }
 
+            if (wet)
+                require(std::abs(realtimeOutput[pass % 3].front() - 0.5f) > 0.01f,
+                        "wet comparison ran in bypass");
+            if (wet && offline) {
+                // A wrapper that reads a stale value of zero will discard the
+                // return point. No UI dispatch occurs between audio blocks.
+                for (double db : {-12.0, 0.0}) {
+                    clap_event_param_value_t event {};
+                    event.header.size = sizeof(event);
+                    event.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+                    event.header.type = CLAP_EVENT_PARAM_VALUE;
+                    event.param_id = 1017;
+                    event.value = db;
+                    event.note_id = event.port_index = event.channel = event.key = -1;
+                    const clap_input_events_t events {&event,
+                        [](const clap_input_events_t*) -> uint32_t { return 1; },
+                        [](const clap_input_events_t* list, uint32_t) {
+                            return &static_cast<const clap_event_param_value_t*>(list->ctx)->header;
+                        }};
+                    clap_process_t proc {};
+                    proc.frames_count = 512;
+                    proc.audio_inputs = &inputBuf; proc.audio_outputs = &outputBuf;
+                    proc.audio_inputs_count = proc.audio_outputs_count = 1;
+                    proc.out_events = &outputEvents;
+                    for (int block = 0; block < 48; ++block) {
+                        proc.in_events = block == 0 ? &events : &noEvents;
+                        proc.steady_time = clock;
+                        clock += proc.frames_count;
+                        require(instance.p->process(instance.p, &proc) != CLAP_PROCESS_ERROR,
+                                "CLAP automated render failed");
+                    }
+                    double actual = 0;
+                    require(params->get_value(instance.p, 1017, &actual) && std::abs(actual - db) < 0.001,
+                            "offline band value stale after CLAP event");
+                }
+            }
             instance.p->stop_processing(instance.p); instance.processing = false; hostData.audio = false;
             const int previousScans = hostData.rescans;
             if (pass == 0) {
@@ -308,7 +361,7 @@ int main(int argc, char** argv) {
         }
 
         entry->deinit(); initialized = false; closeLibrary(library); library = nullptr;
-        std::cout << "PASS: CLAP binary metadata, ranges, state with partial I/O, 12 realtime/offline lifecycles, dry bypass, variable blocks, 44.1/48/96 kHz audio\n";
+        std::cout << "PASS: CLAP binary metadata, ranges, state with partial I/O, 18 realtime/offline lifecycles, dry bypass, wet parity, variable blocks, 44.1/48/96 kHz audio\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';

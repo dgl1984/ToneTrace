@@ -136,7 +136,7 @@ Require-Text $cmake 'ToneTraceProcessorStateTests' 'Processor state round-trip r
 Require-Text $stateTests 'restore before prepareToPlay' 'State regression must cover restore-before-prepare host lifecycle.'
 Require-Text $stateTests 'restore after prepareToPlay' 'State regression must cover restore-after-prepare host lifecycle.'
 Require-Text $stateTests 'manual band count expected' 'State regression must verify manual band persistence.'
-Require-Text $stateTests 'band navigation tone was muted while Frozen' 'Processor regression must prove band navigation remains audible while Frozen.'
+Require-Text $stateTests 'Frozen navigation tone did not reach the selected level' 'Processor regression must prove band navigation remains audible while Frozen.'
 Require-Text $stateTests 'page navigation sweep was muted while Frozen' 'Processor regression must prove page sweeps remain audible while Frozen.'
 Require-Text $stateTests 'Tone Notifications Off did not suppress navigation tone' 'Processor regression must prove Tone Notifications gates navigation tones.'
 Require-Text $stateTests 'Bypass did not suppress navigation tone' 'Processor regression must prove Bypass gates navigation tones.'
@@ -356,7 +356,15 @@ Require-Text $processor 'correctionController_.rebuild' 'Post-match Match Mode/S
 Require-Text $processorHeader 'deferredWorkflowCommand_' 'Workflow commands requested during Correct must be retained.'
 Require-Text $processor 'deferredWorkflowCommand_.store(step' 'Busy Correct must hold the latest workflow command instead of discarding it.'
 Require-Text $processor 'deferredWorkflowCommand_.exchange(0' 'Held workflow commands must replay through the normal workflow path.'
-Require-Text $processor 'if (analysisBusy_.load(std::memory_order_acquire)) return;' 'Busy-time post-match setting changes must remain unconsumed for a later rebuild.'
+$consumeStart = $processor.IndexOf('bool ToneTraceProcessor::consumeCorrectionSettingChanges(')
+if ($consumeStart -lt 0) { throw 'Missing correction settings handler.' }
+$busyGuard = $processor.IndexOf('if (analysisBusy()) return false;', $consumeStart)
+$takeBands = $processor.IndexOf('bandWritesPending_.load() && consumeBandAutomation()', $consumeStart)
+if ($busyGuard -lt 0 -or $takeBands -le $busyGuard) {
+    throw 'Busy-time post-match setting changes must remain unconsumed for a later rebuild.'
+}
+Require-Text $stateTests 'offline band automation differed from settled playback' 'Missing offline signal comparison.'
+Require-Text $stateTests 'dense automation changed the crossfade audio' 'Missing crossfade comparison.'
 
 $timerStart = $processor.IndexOf('void ToneTraceProcessor::timerCallback')
 $timerEnd = $processor.IndexOf('void ToneTraceProcessor::consumeMatchModeChange', $timerStart)
@@ -379,7 +387,7 @@ Require-Text $controller 'render.correctionSharpness = settings.correctionSharpn
 Require-Text $processor 'queueAnalysisJob(AnalysisJobKind::RebuildProfile)' 'Post-match changes must use the coalesced rebuild path.'
 
 # State: one JUCE parameter registry + exact released Ready/Frozen core state.
-Require-Text $processorHeader 'kStateSchemaVersion = 4' 'Recovered product state schema must remain explicit.'
+Require-Text $processorHeader 'kStateSchemaVersion = 5' 'Recovered product state schema must remain explicit.'
 Require-Text $processor 'ToneTraceJuce11State' 'JUCE state identity changed unexpectedly.'
 Require-Text $processor 'state.setProperty("coreState"' 'Released Ready/Frozen core state must be embedded in JUCE state.'
 Require-Text $processor 'state.setProperty("manualGains"' 'Manual-only band state must persist independently of a learned profile.'
@@ -421,7 +429,7 @@ $capturePosition = $processText.IndexOf('captureInputSlice(buffer);')
 $corePosition = $processText.IndexOf('correctionController_.process')
 $gainPosition = $processText.IndexOf('gainSmoother_.getNextValue();')
 $tonePosition = $processText.IndexOf('renderGeneratedTone(outputs, channels')
-$bypassPosition = $processText.IndexOf('applyGlobalBypass(outputs, dry, channels')
+$bypassPosition = $processText.IndexOf('outputBypass_.process(outputs, dry, channels')
 if ($transactionPosition -lt 0 -or $capturePosition -le $transactionPosition -or $corePosition -le $capturePosition -or $gainPosition -le $corePosition -or $tonePosition -le $gainPosition -or $bypassPosition -le $tonePosition) {
     throw 'processBlock order must remain transaction -> input capture -> released correction -> Correction Gain -> generated tone -> complete-output bypass.'
 }

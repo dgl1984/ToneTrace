@@ -216,10 +216,19 @@ void testEditorAudit()
     require(editor.searching() && !editor.snapshotFrequency().isVisible(), "Escape in Find cancelled analysis");
     key(Key::escapeKey);
     require(!editor.searching() && !status->getText().contains("A finishes"), "stale search status");
-    key('A');
     processor.setNonRealtime(true);
+    key('A');
+    require(editor.searching(), "offline setup alone disabled search");
+    {
+        juce::AudioBuffer<float> silent(2, 128);
+        juce::MidiBuffer events;
+        silent.clear();
+        processor.processBlock(silent, events);
+    }
     editor.advanceSearchForTest();
     require(!editor.searching(), "offline render left search running");
+    processor.reset();
+    require(!processor.renderingOffline(), "stopped render still blocks the editor");
     processor.setNonRealtime(false);
     const auto findPeak = [&](bool single = false, bool loseFocus = false)
     {

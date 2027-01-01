@@ -174,7 +174,7 @@ juce::String ToneTraceBandDisplayState::frequencyText(std::size_t i) const
 }
 
 // Stable slots avoid rebuilding the host's parameter tree during playback.
-// The wrappers enumerate active slots. Only the control thread edits the EQ grid.
+// Both formats list active bands. Only the control thread edits the EQ grid.
 class ToneTraceProcessor::BandParameter final : public juce::RangedAudioParameter
 {
 public:
@@ -430,6 +430,7 @@ ToneTraceProcessor::~ToneTraceProcessor()
 void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     hostProcessingActive_.store(false, std::memory_order_release);
+    offlineStarted_ = false;
 
     peakTap_.interrupt();
     bandDisplayDirty_.store(true);
@@ -527,7 +528,13 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     }
 
     if (corePrepare.accepted)
+    {
         reconcileAppliedCorrection();
+        // A project saved before its last edit finished can contain a newer
+        // source grid than its applied filter. Finish that rebuild here so
+        // the first realtime block starts with the same EQ as a bounce.
+        if (rebuildState_.load() == RebuildState::pending) waitForCorrectionWorker();
+    }
 
     soloMonitor_ = {};
     gainSmoother_.reset(sampleRate, kGainSmoothingSeconds);
@@ -554,12 +561,9 @@ void ToneTraceProcessor::setNonRealtime(bool offline) noexcept
     // VST3 can repeat this call on every process block.
     if (offlineRendering_.exchange(offline, std::memory_order_acq_rel) == offline) return;
     resetSoloFilter_.store(true, std::memory_order_release);
+    offlineStarted_.store(false);
     if (!offline) bumpReportRevision();
-    if (offline)
-    {
-        peakTap_.interrupt();
-        cancelActiveTones();
-    }
+    else cancelActiveTones();
 }
 
 void ToneTraceProcessor::releaseResources()
@@ -584,6 +588,7 @@ void ToneTraceProcessor::reset()
     pendingGeneratedToneStop_.store(true, std::memory_order_release);
     pendingCoreAudioReset_.store(true, std::memory_order_release);
     hostProcessingActive_.store(false, std::memory_order_release);
+    if (offlineStarted_.exchange(false)) bumpReportRevision();
 }
 
 bool ToneTraceProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const
@@ -597,9 +602,9 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 {
     juce::ScopedNoDenormals noDenormals;
     juce::ignoreUnused(midi);
-    hostProcessingActive_.store(true, std::memory_order_release);
     const auto numSamples = buffer.getNumSamples();
     if (numSamples <= 0) return;
+    hostProcessingActive_.store(true, std::memory_order_release);
 
     if (pendingCoreAudioReset_.exchange(false, std::memory_order_acq_rel))
     {
@@ -615,7 +620,9 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
     // Rendering must not advance a live capture or consume its pending reset.
     const bool live = !offlineRendering_.load(std::memory_order_acquire);
-    if (live)
+    if (!live)
+        settleOfflineCorrection();
+    else
     {
         peakTap_.push(buffer);
         // Readers use an immutable prefix. Only resets must wait for readers.
@@ -642,17 +649,21 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
         static_cast<float>(continuousValue(tonetrace::product::kCorrectionGainIndex)));
     gainSmoother_.setTargetValue(targetGain);
 
+    // A settled wet path needs neither a dry copy nor a second mixing pass.
+    const bool bypassed = toggleParameters_[tonetrace::product::kBypassIndex]->get();
     for (int offset = 0; offset < numSamples;)
     {
         const int count = std::min(scratchSamples, numSamples - offset);
         const float* inputs[2] { nullptr, nullptr };
         float* outputs[2] { nullptr, nullptr };
         const float* dry[2] { nullptr, nullptr };
+        const bool mixDry = bypassed || outputBypass_.wetMix() < 1.0;
 
         for (std::size_t channel = 0; channel < channels; ++channel)
         {
-            dryBuffer_.copyFrom(static_cast<int>(channel), 0, buffer,
-                                static_cast<int>(channel), offset, count);
+            if (mixDry)
+                dryBuffer_.copyFrom(static_cast<int>(channel), 0, buffer,
+                                    static_cast<int>(channel), offset, count);
             inputs[channel] = buffer.getReadPointer(static_cast<int>(channel), offset);
             outputs[channel] = buffer.getWritePointer(static_cast<int>(channel), offset);
             dry[channel] = dryBuffer_.getReadPointer(static_cast<int>(channel));
@@ -665,11 +676,19 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 
         // Apply the 20 ms output trim after correction. Advance once per frame
         // to keep channels aligned regardless of processing block size.
-        for (int sample = 0; sample < count; ++sample)
+        if (gainSmoother_.isSmoothing())
         {
-            const float gain = gainSmoother_.getNextValue();
+            for (int sample = 0; sample < count; ++sample)
+            {
+                const float gain = gainSmoother_.getNextValue();
+                for (std::size_t channel = 0; channel < channels; ++channel)
+                    outputs[channel][sample] *= gain;
+            }
+        }
+        else if (targetGain != 1.0f)
+        {
             for (std::size_t channel = 0; channel < channels; ++channel)
-                outputs[channel][sample] *= gain;
+                juce::FloatVectorOperations::multiply(outputs[channel], targetGain, count);
         }
 
         soloMonitor_.process(outputs, channels, count, soloRange_.load(), captureSampleRate_.load());
@@ -687,7 +706,8 @@ void ToneTraceProcessor::processBlock(juce::AudioBuffer<float>& buffer,
                     outputs[channel][sample] = juce::jlimit(-guard, guard, outputs[channel][sample]);
         }
 
-        applyGlobalBypass(outputs, dry, channels, static_cast<std::size_t>(count));
+        if (mixDry)
+            outputBypass_.process(outputs, dry, channels, static_cast<std::size_t>(count), bypassed);
         offset += count;
     }
 }
@@ -823,15 +843,6 @@ void ToneTraceProcessor::renderGeneratedTone(float* const* output,
         continuousParameters_[tonetrace::product::kConfidenceToneVolumeIndex]->get());
     generatedTone_.render(output, channels, count, sampleRate, linearGain);
     if (!generatedTone_.active()) activeToneIsNavigation_ = false;
-}
-
-void ToneTraceProcessor::applyGlobalBypass(float* const* wet,
-                                           const float* const* dry,
-                                           std::size_t channels,
-                                           std::size_t count) noexcept
-{
-    outputBypass_.process(wet, dry, channels, count,
-                          toggleParameters_[tonetrace::product::kBypassIndex]->get());
 }
 
 void ToneTraceProcessor::executePendingAudioCommand() noexcept
@@ -978,6 +989,11 @@ void ToneTraceProcessor::endContinuousGesture(std::size_t index)
 {
     jassert(index < continuousParameters_.size());
     continuousParameters_[index]->endChangeGesture();
+    // Resolution changes the host parameter list. Publish the final grid
+    // after the host closes the edit, without waiting for the control timer.
+    if (index == tonetrace::product::kCorrectionResolutionIndex
+        && !stateRestoreBusy_.load())
+        publishBandValues();
 }
 
 int ToneTraceProcessor::matchModeIndex() const noexcept
@@ -1052,7 +1068,7 @@ bool ToneTraceProcessor::cancelCapture()
 {
     using Phase = tonetrace::capture::WorkflowPhase;
     using Status = tonetrace::capture::Status;
-    if (!captureActive() || analysisBusy() || stateRestoreBusy_.load() || offlineRendering_.load()) return false;
+    if (!captureActive() || analysisBusy() || stateRestoreBusy_.load() || renderingOffline()) return false;
     const auto previous = phaseBeforeCapture_.load();
     const bool keepReference = phase_.exchange(previous) == Phase::CapturingTarget;
     // Stop new writes before draining the last block. Never wait on the audio thread.
@@ -1081,7 +1097,7 @@ juce::String ToneTraceProcessor::correctionNotice() const
     if (current[3] >= current[4])
         return "Not applied. Correction Range Low must be below High.\n";
     const auto state = rebuildState_.load();
-    bool pending = analysisBusy() || state == RebuildState::pending
+    bool pending = analysisBusy() || deferredRebuild_.load() || state == RebuildState::pending
         || (profileActive() && matchModeIndex() != lastObservedMatchModeIndex_.load());
     for (std::size_t i = 0; i < current.size(); ++i)
         pending |= std::abs(current[i] - lastObservedCorrectionSettings_[i].load()) > 0.0005;
@@ -1378,7 +1394,7 @@ juce::String ToneTraceProcessor::captureExportCorrection(ExportCorrection& out) 
     const auto state = rebuildState_.load();
     if (state == RebuildState::failed)
         return "Rebuild failed. Resolve the correction settings before exporting.";
-    if (stateRestoreBusy_.load() || analysisBusy() || state == RebuildState::pending
+    if (stateRestoreBusy_.load() || analysisBusy() || deferredRebuild_.load() || state == RebuildState::pending
         || !correctionMatches(requested, out.learned.get(), manual))
         return "Correction pending. Wait for it to finish before exporting.";
 
@@ -1744,15 +1760,14 @@ ToneTraceTransferResult ToneTraceProcessor::importModel(const tonetrace::Correct
 void ToneTraceProcessor::timerCallback()
 {
     if (stateRestoreBusy_.load(std::memory_order_acquire)) return;
-    const bool offline = offlineRendering_.load(std::memory_order_acquire);
+    const bool offline = renderingOffline();
     if (!offline && (!navigationTonesAllowed() || hostProcessingActive_.load(std::memory_order_acquire)))
         stoppedTransportTone_.cancel();
     // Workflow first: a command held during Correct may start a recapture and
     // should win before we schedule any now-obsolete post-profile rebuild.
     consumeDeferredWorkflowCommand();
     consumeMatchModeChange();
-    if (bandWritesPending_.load()) consumeBandAutomation();
-    consumeCorrectionSettingChanges();
+    if (!offline) consumeCorrectionSettingChanges();
 
     if (pendingReferenceStartAfterCapacity_.load(std::memory_order_acquire))
     {
@@ -1767,15 +1782,15 @@ void ToneTraceProcessor::timerCallback()
 
     // This is a non-blocking control-thread cleanup; it returns immediately if
     // the analysis worker currently owns the released core.
-    correctionController_.collectRetiredKernels();
-    // Keep correction updates and resource reclamation running during a bounce.
-    // Publish the latest display state when the host returns to realtime mode.
+    if (!offline) correctionController_.collectRetiredKernels();
+    // Keep the host parameter list current even when drawing is suspended.
+    if (!offline || bandCount() != publishedBandCount_)
+        publishBandValues();
     if (offline) return;
     const std::array<double, 5> status { double(statusCode()), double(lastCommandCode()),
         captureSeconds(), captureConfidence(), curveDriftDb() };
     const bool statusChanged = status != publishedStatus_;
     publishedStatus_ = status;
-    publishBandValues();
     const auto revision = reportRevision();
     if (statusChanged || revision != publishedReportRevision_)
     {
@@ -1813,20 +1828,62 @@ void ToneTraceProcessor::consumeDeferredWorkflowCommand()
     if (command != 0) handleWorkflowCommand(command);
 }
 
-void ToneTraceProcessor::consumeCorrectionSettingChanges()
+// During a bounce, never depend on the message loop to
+// apply an envelope, finish a rebuild or make room for the next crossfade.
+void ToneTraceProcessor::settleOfflineCorrection()
 {
-    // Leave changes pending while Correct owns the analysis transaction.
-    if (analysisBusy_.load(std::memory_order_acquire)) return;
+    const bool first = !offlineStarted_.load();
+    if (first) offlineStarted_.store(true);
+    if (peakTap_.active()) peakTap_.interrupt();
+    if (first) waitingForRetirement_ = false;
+    if (correctionController_.hasRetiredKernel())
+    {
+        waitingForRetirement_ = false;
+        correctionController_.collectRetiredKernels();
+    }
+    for (;;)
+    {
+        // Apply every edit to the source grid, including across resolution
+        // changes. Only the last shape can enter the next transition.
+        const bool queued = consumeCorrectionSettingChanges(waitingForRetirement_);
+        if (queued && !first) waitingForRetirement_ = true;
+        if (!analysisBusy() && rebuildState_.load() != RebuildState::pending) break;
+        if (!waitForCorrectionWorker()) return;
+    }
+    if (rebuildState_.load() == RebuildState::failed) waitingForRetirement_ = false;
+}
+
+// Preparation and offline processing only. The worker never needs the
+// message loop or an audio callback to complete these jobs.
+bool ToneTraceProcessor::waitForCorrectionWorker()
+{
+    std::unique_lock<std::mutex> lock(analysisMutex_);
+    correctionReady_.wait(lock, [this]
+    {
+        return analysisThreadExit_ || (!analysisBusy() && rebuildState_.load() != RebuildState::pending);
+    });
+    return !analysisThreadExit_;
+}
+
+bool ToneTraceProcessor::consumeCorrectionSettingChanges(bool deferRebuild)
+{
+    // A timer tick and a bounce must never enqueue the same change twice.
+    const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
+    if (analysisBusy()) return false;
+    const bool edited = bandWritesPending_.load() && consumeBandAutomation();
     const auto current = currentObservedCorrectionSettings();
     const bool modeChanged = !captureActive() && profileActive()
         && matchModeIndex() != lastObservedMatchModeIndex_.load();
-    bool changed = modeChanged;
+    bool changed = edited || deferredRebuild_.load() || modeChanged;
     for (std::size_t i = 0; i < current.size(); ++i)
         changed = changed || std::abs(current[i] - lastObservedCorrectionSettings_[i]) > 0.0005;
-    if (!changed) return;
+    if (!changed) return false;
+    deferredRebuild_.store(deferRebuild);
+    if (deferRebuild || correctionController_.sampleRate() <= 0) return false;
     if (modeChanged && current[3] < current[4])
         setStatus(tonetrace::capture::Status::Analyzing);
     queueAnalysisJob(AnalysisJobKind::RebuildProfile);
+    return current[3] < current[4];
 }
 
 void ToneTraceProcessor::handleWorkflowCommand(int step)
@@ -2200,15 +2257,15 @@ void ToneTraceProcessor::clearBandAutomation()
 {
     const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
     bandWritesPending_.store(false);
+    deferredRebuild_.store(false);
     for (auto* band : bandParameters_) band->take(0);
     bandDisplayDirty_.store(true);
 }
 
-void ToneTraceProcessor::consumeBandAutomation()
+bool ToneTraceProcessor::consumeBandAutomation()
 {
-    if (analysisBusy()) return;
-    const std::lock_guard<std::mutex> transaction(bandCommitMutex_);
-    if (!bandWritesPending_.exchange(false)) return;
+    // Caller owns bandCommitMutex_.
+    if (!bandWritesPending_.exchange(false)) return false;
     const auto bands = bandDisplayState();
     const int count = static_cast<int>(bands.finalDb.size());
     bool changed = false;
@@ -2222,7 +2279,10 @@ void ToneTraceProcessor::consumeBandAutomation()
             const double db = masked ? bands.finalDb[i] : bands.editRange(i).clipValue(*requested);
             // A controller may have cached the requested value even when
             // clipping or masking leaves the audible setting unchanged.
-            if (std::abs(*requested - db) >= 0.0005) hostBandRefresh_.store(true);
+            // Wrappers compare the next event with getValue(). Keep the
+            // accepted value current even without message-thread dispatch.
+            if (bandParameters_[i]->publish(db, false) || std::abs(*requested - db) >= 0.0005)
+                hostBandRefresh_.store(true);
             if (masked) continue;
             if (std::abs(db - bands.finalDb[i]) < 0.0005) continue;
             extensions_.retain(bands, i);
@@ -2231,10 +2291,8 @@ void ToneTraceProcessor::consumeBandAutomation()
             changed = true;
         }
     }
-    if (!changed) return;
-    if (correctionController_.sampleRate() > 0)
-        queueAnalysisJob(AnalysisJobKind::RebuildProfile);
-    bumpReportRevision();
+    if (changed) bumpReportRevision();
+    return changed;
 }
 
 void ToneTraceProcessor::publishBandValues()
@@ -2481,7 +2539,7 @@ void ToneTraceProcessor::analysisThreadMain()
                 return analysisThreadExit_ || pendingAnalysisJob_.has_value();
             });
             if (analysisThreadExit_) return;
-            job = *pendingAnalysisJob_;
+            job = std::move(*pendingAnalysisJob_);
             pendingAnalysisJob_.reset();
         }
 
@@ -2489,6 +2547,7 @@ void ToneTraceProcessor::analysisThreadMain()
             runAnalyzeJob(job);
         else
             runRebuildJob(job);
+        correctionReady_.notify_all();
     }
 }
 
@@ -2642,6 +2701,7 @@ void ToneTraceProcessor::invalidateAnalysisWork() noexcept
     analysisBusy_.store(false, std::memory_order_release);
     pendingAnalysisJob_.reset();
     rebuildState_.store(RebuildState::settled);
+    correctionReady_.notify_all();
 }
 
 void ToneTraceProcessor::stopAnalysisThread()
@@ -2653,6 +2713,7 @@ void ToneTraceProcessor::stopAnalysisThread()
         pendingAnalysisJob_.reset();
     }
     analysisCv_.notify_all();
+    correctionReady_.notify_all();
     if (analysisThread_.joinable()) analysisThread_.join();
 }
 
@@ -2701,7 +2762,7 @@ void ToneTraceProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
     // Hosts can save immediately after a parameter flush, before the next
     // control tick. Commit pending faders before serialising the source grid.
-    consumeBandAutomation();
+    consumeCorrectionSettingChanges();
     juce::ValueTree state("ToneTraceJuce11State");
     state.setProperty("schema", kStateSchemaVersion, nullptr);
     for (const auto& record : stateParameters_)
@@ -2841,7 +2902,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
 
     const auto state = juce::ValueTree::fromXml(*xml);
     const int schema = static_cast<int>(state.getProperty("schema", 0));
-    if (!state.isValid() || (schema != 3 && schema != kStateSchemaVersion)) return false;
+    if (!state.isValid() || schema < 3 || schema > kStateSchemaVersion) return false;
 
     // Schema 3 is the last known-good correction build. Its existing named
     // parameters are restored exactly; newly recovered controls take their
@@ -2858,7 +2919,12 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         }
         const auto normalised = static_cast<double>(state.getProperty(record.key));
         if (!std::isfinite(normalised) || normalised < 0.0 || normalised > 1.0) return false;
-        restored.push_back(static_cast<float>(normalised));
+        auto value = static_cast<float>(normalised);
+        // Schemas 3 and 4 stored the tone level on a -60 to -12 dB scale.
+        const auto* tone = continuousParameters_[tonetrace::product::kConfidenceToneVolumeIndex];
+        if (schema < 5 && record.parameter == tone)
+            value = tone->convertTo0to1(juce::jmap(value, -60.0f, -12.0f));
+        restored.push_back(value);
     }
     tonetrace::analysis::Thresholds thresholds;
     if (state.hasProperty("peakMinimumDbfs"))
@@ -2879,7 +2945,7 @@ bool ToneTraceProcessor::restoreState(const void* data, int sizeInBytes)
         if (!input.eof()) return false;
     }
     std::vector<double> restoredManualGains;
-    if (schema == kStateSchemaVersion)
+    if (schema >= 4)
     {
         if (!state.hasProperty("manualGains")
             || !parseManualGains(state.getProperty("manualGains").toString(), restoredManualGains))
@@ -3075,7 +3141,7 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 void toneTraceFinishClapFlush(juce::AudioProcessor& processor)
 {
     auto& eq = static_cast<ToneTraceProcessor&>(processor);
-    eq.consumeBandAutomation();
+    eq.consumeCorrectionSettingChanges();
     eq.publishBandValues();
 }
 

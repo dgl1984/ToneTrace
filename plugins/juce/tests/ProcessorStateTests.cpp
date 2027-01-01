@@ -857,6 +857,161 @@ void testPeakSearch()
     p.releaseResources();
 }
 
+// Render identical input and edits with a responsive message loop and with
+// no message dispatch at all, as in a host doing a full-speed bounce.
+void testOfflineAutomation()
+{
+    using namespace tonetrace::product;
+    const auto render = [](bool offline, int bands, bool learned)
+    {
+        ToneTraceProcessor p;
+        p.prepareToPlay(48000, 256);
+        if (learned)
+        {
+            auto model = flatFrozenModel();
+            model.nodes[1] = { 1000.0, 3.0, 1.0 };
+            require(p.importModel(model).ok, "offline learned fixture failed");
+        }
+        p.setNonRealtime(offline);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block(2, 256);
+        auto& gain = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+        auto& resolution = p.continuousParameter(kCorrectionResolutionIndex);
+        std::vector<float> result;
+        double elapsed = 0;
+        for (float db : { 0.f, -12.f, 6.f, -3.f, 0.f })
+        {
+            resolution.setValueNotifyingHost(resolution.convertTo0to1(static_cast<float>(bands)));
+            gain.setValueNotifyingHost(gain.convertTo0to1(db));
+            if (!offline) waitForCorrection(p);
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 80; ++i)
+            {
+                block.clear();
+                if (i == 0 || i == 42) block.setSample(0, 0, 0.25f);
+                p.processBlock(block, midi);
+                result.insert(result.end(), block.getReadPointer(0), block.getReadPointer(0) + 256);
+            }
+            elapsed += juce::Time::getMillisecondCounterHiRes() - start;
+        }
+        std::cout << (offline ? "Offline" : "Playback") << ", " << bands
+                  << " bands, processing ms " << elapsed << std::endl;
+        return result;
+    };
+    for (const auto [bands, learned] : { std::pair{30, false}, {120, false}, {30, true} })
+    {
+        const auto reference = render(false, bands, learned);
+        const auto bounce = render(true, bands, learned);
+        double error = 0;
+        for (std::size_t i = 0; i < reference.size(); ++i)
+            error = std::max(error, std::abs(double(reference[i]) - bounce[i]));
+        std::cout << "Maximum sample difference " << error << std::endl;
+        require(error < 1.e-6, "offline band automation differed from settled playback");
+    }
+}
+
+void benchmarkAutomation()
+{
+    using namespace tonetrace::product;
+    for (int bands : {30, 120})
+    {
+        ToneTraceProcessor p;
+        p.prepareToPlay(48000, 256);
+        p.setNonRealtime(true);
+        p.setContinuousFromUi(kCorrectionResolutionIndex, bands);
+        auto& gain = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block(2, 256);
+        for (int scenario = 0; scenario < 4; ++scenario)
+        {
+            if (scenario == 1) gain.setValueNotifyingHost(gain.convertTo0to1(-6));
+            const int blocks = scenario == 3 ? 192 : 1920;
+            double startMs = 0;
+            for (int i = -50; i < blocks; ++i)
+            {
+                if (i == 0) startMs = juce::Time::getMillisecondCounterHiRes();
+                if (scenario >= 2 && i >= 0)
+                    gain.setValueNotifyingHost(gain.convertTo0to1(scenario == 2 ? -6.f : -6.f + i * .01f));
+                block.clear();
+                block.setSample(0, 0, .125f);
+                p.processBlock(block, midi);
+            }
+            const double ms = juce::Time::getMillisecondCounterHiRes() - startMs;
+            std::cout << bands << " bands " << std::array{"flat", "static", "repeat", "ramp"}[scenario]
+                      << " ms per audio second " << ms * 48000 / (blocks * 256) << std::endl;
+        }
+    }
+}
+
+// Compare a dense live envelope (each edit committed before processing)
+// to a bounce. A completed crossfade may start only on a block boundary.
+void testDenseAutomation()
+{
+    const auto run = [](bool offline)
+    {
+        ToneTraceProcessor p;
+        p.prepareToPlay(48000, 256);
+        p.setNonRealtime(offline);
+        auto& gain = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+        juce::MidiBuffer midi;
+        juce::AudioBuffer<float> block(2, 256);
+        std::vector<float> samples;
+        for (int i = 0; i < 160; ++i)
+        {
+            if (i < 42) gain.setValueNotifyingHost(gain.convertTo0to1(-0.25f * i));
+            if (!offline) waitForCorrection(p);
+            block.clear();
+            block.setSample(0, 0, 0.25f);
+            p.processBlock(block, midi);
+            samples.insert(samples.end(), block.getReadPointer(0), block.getReadPointer(0) + 256);
+        }
+        require(near(p.bandValueDb(16), -10.25, 0.001), "lost final automation point");
+        return samples;
+    };
+    const auto reference = run(false);
+    const auto bounce = run(true);
+    require(reference == bounce, "dense automation changed the crossfade audio");
+}
+
+void testInterruptedBounce()
+{
+    using namespace tonetrace::product;
+    ToneTraceProcessor p;
+    p.prepareToPlay(48000, 128);
+    p.setNonRealtime(true);
+    juce::AudioBuffer<float> block(2, 128);
+    juce::MidiBuffer midi;
+    auto& band = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+    const auto process = [&]
+    {
+        block.clear();
+        p.processBlock(block, midi);
+    };
+    process();
+    for (float db : { -3.f, -9.f })
+    {
+        band.setValueNotifyingHost(band.convertTo0to1(db));
+        process();
+        require(near(band.convertFrom0to1(band.getValue()), db, 0.001), "stale offline readback");
+    }
+    require(p.correctionNotice().contains("pending"), "deferred edit was reported as applied");
+    p.reset();
+    p.setNonRealtime(false);
+    waitForCorrection(p);
+    require(near(p.bandValueDb(16), -9, 0.001), "stopping render discarded the final point");
+    p.setNonRealtime(true);
+    for (int i = 0; i < 200; ++i) process();
+    require(p.correctionNotice().isEmpty(), "interrupted render left the EQ pending");
+
+    p.setContinuousFromUi(kCorrectionRangeLowIndex, 4000);
+    p.setContinuousFromUi(kCorrectionRangeHighIndex, 2000);
+    process();
+    require(p.correctionNotice().contains("Not applied"), "invalid range accepted during bounce");
+    p.setContinuousFromUi(kCorrectionRangeLowIndex, 20);
+    process();
+    require(p.correctionNotice().isEmpty(), "offline range did not recover");
+}
+
 void testOfflineIsolation()
 {
     using namespace tonetrace::product;
@@ -1114,7 +1269,56 @@ void testBandAutomation()
     require(label.startsWith("Band 17 gain, ") && label.endsWith("Hz")
             && b.getName(8) == "Band 17" && b.getName(14) == "Band 17 gain", "band automation label");
     require(!band(31).isAutomatable() && band(30).isAutomatable(), "inactive band exposed");
+    // Model a host that reads titles only on notification, as soon as an
+    // editor gesture finishes. Do not pump the control timer between edits.
+    struct Host final : juce::AudioProcessorListener
+    {
+        int changes = 0;
+        juce::String title;
+        void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+        void audioProcessorChanged(juce::AudioProcessor* processor, const ChangeDetails& details) override
+        {
+            if (!details.parameterInfoChanged) return;
+            ++changes;
+            title = processor->getParameters()[27]->getName(128);
+        }
+    } host;
+    p.addListener(&host);
+    const auto gesture = [&](int count)
+    {
+        p.beginContinuousGesture(kCorrectionResolutionIndex);
+        p.setContinuousFromUi(kCorrectionResolutionIndex, count);
+        p.endContinuousGesture(kCorrectionResolutionIndex);
+    };
+    gesture(120);
+    require(host.changes == 1 && host.title == "Band 17 gain, 50.6 Hz"
+            && band(120).isAutomatable(), "120-band edit finished without current host metadata");
+    gesture(60);
+    require(host.changes == 2 && host.title == "Band 17 gain, 130.194 Hz"
+            && !band(61).isAutomatable(), "60-band edit left stale host metadata");
+    gesture(30);
+    require(host.changes == 3 && host.title == label, "30-band edit failed to restore host metadata");
     const auto pump = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil(150); };
+    pump();
+    require(host.changes == 3, "control timer repeated completed resolution edits");
+    auto& resolution = p.continuousParameter(kCorrectionResolutionIndex);
+    resolution.setValueNotifyingHost(resolution.convertTo0to1(120.0f));
+    pump();
+    require(host.changes == 4 && host.title == "Band 17 gain, 50.6 Hz", "host resolution refresh missing");
+    // A host can leave offline setup selected while its editor is in use.
+    p.setNonRealtime(true);
+    gesture(60);
+    require(host.changes == 5 && host.title == "Band 17 gain, 130.194 Hz",
+            "offline setup blocked editor resolution refresh");
+    resolution.setValueNotifyingHost(resolution.convertTo0to1(30.0f));
+    pump();
+    require(host.changes == 6 && host.title == label && !band(31).isAutomatable(),
+            "offline setup blocked host resolution refresh");
+    pump();
+    p.setNonRealtime(false);
+    pump();
+    require(host.changes == 6, "duplicate resolution notification after offline setup");
+    p.removeListener(&host);
     b.setValueNotifyingHost(b.convertTo0to1(-3.141f));
     band(31).setValueNotifyingHost(0.55f);
     pump();
@@ -2550,6 +2754,8 @@ void testSoloLifetimeAndReading()
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc == 2 && std::string(argv[1]) == "--benchmark") { benchmarkAutomation(); return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--offline") { testOfflineAutomation(); testDenseAutomation(); testInterruptedBounce(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--automation") { testBandAutomation(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--editor")
     {
@@ -2583,6 +2789,9 @@ int main(int argc, char** argv)
     testGraphicEqWithoutAnalysis();
     testPeakSearch();
     testOfflineIsolation();
+    testOfflineAutomation();
+    testDenseAutomation();
+    testInterruptedBounce();
     testEditorTransactions();
     testCorrectionAgreement();
     testMatchDetail();
@@ -2647,11 +2856,27 @@ int main(int argc, char** argv)
     secondGeneration.setStateInformation(resaved.getData(), static_cast<int>(resaved.getSize()));
     expectState(secondGeneration, expected, "second-generation state round-trip");
 
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary(saved.getData(), static_cast<int>(saved.getSize()));
+        require(xml != nullptr, "missing state for tone migration");
+        xml->setAttribute("schema", 4);
+        for (const double position : { 0.0, 0.5, 1.0 })
+        {
+            xml->setAttribute("confidenceToneVolume", position);
+            juce::MemoryBlock legacy;
+            juce::AudioProcessor::copyXmlToBinary(*xml, legacy);
+            secondGeneration.setStateInformation(legacy.getData(), static_cast<int>(legacy.getSize()));
+            require(near(secondGeneration.continuousValue(kConfidenceToneVolumeIndex), -60 + 48 * position),
+                    "saved tone level changed on upgrade");
+        }
+    }
+
     // Released trace tones are navigation aids, so they remain audible after a
     // model import puts the workflow into Frozen. Exercise the real processor
     // path rather than a test-only policy shim.
     ToneTraceProcessor navigation;
     navigation.prepareToPlay(48000.0, 512);
+    require(near(navigation.continuousValue(kConfidenceToneVolumeIndex), -12), "tone default changed");
     const auto imported = navigation.importModel(flatFrozenModel());
     require(imported.ok, "flat model import did not create a Frozen test profile");
     require(navigation.statusCode() == static_cast<int>(tonetrace::capture::Status::Frozen),
@@ -2664,11 +2889,19 @@ int main(int argc, char** argv)
     toneBuffer.clear();
     navigation.processBlock(toneBuffer, midi);
 
-    toneBuffer.clear();
-    navigation.requestNavigationTone(1000.0);
-    navigation.processBlock(toneBuffer, midi);
-    require(maximumAbsoluteSample(toneBuffer) > 1.0e-5,
-            "band navigation tone was muted while Frozen");
+    for (const double level : { -12.0, -6.0 })
+    {
+        navigation.setContinuousFromUi(kConfidenceToneVolumeIndex, level);
+        navigation.requestNavigationTone(1000.0);
+        // The 20 ms attack ends during the second block at 48 kHz.
+        for (int block = 0; block < 3; ++block)
+        {
+            toneBuffer.clear();
+            navigation.processBlock(toneBuffer, midi);
+        }
+        require(std::abs(maximumAbsoluteSample(toneBuffer) - std::pow(10.0, level / 20.0)) < 0.0001,
+                "Frozen navigation tone did not reach the selected level");
+    }
 
     toneBuffer.clear();
     navigation.requestNavigationSweep(100.0, 2000.0, 10, 1200.0);

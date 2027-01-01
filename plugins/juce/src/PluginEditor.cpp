@@ -189,6 +189,8 @@ std::filesystem::path toneTraceFilesystemPath(const juce::File& file)
 
 class ToneTraceOptionsComponent final : public juce::Component
 {
+    static constexpr auto toneLevelHelp = "Enter -60 to -6 dB, or Off.";
+
 public:
     ToneTraceOptionsComponent(ToneTraceOptionsValues initial,
                               std::function<void(const ToneTraceOptionsValues&)> apply,
@@ -223,7 +225,7 @@ public:
             addAndMakeVisible(label);
             addAndMakeVisible(editor);
         };
-        field(toneLabel_, toneEditor_, "Confidence Tone Volume", "Enter -60 to -12 dB, or Off.",
+        field(toneLabel_, toneEditor_, "Confidence Tone Volume", toneLevelHelp,
               juce::String::fromUTF8(formatContinuous(kImplementedContinuousControls[kConfidenceToneVolumeIndex],
                                                        initial.confidenceToneVolumeDb).c_str()));
         const auto minimum = initial.thresholds.minimumDbfs;
@@ -362,7 +364,7 @@ private:
         double toneLevel = 0.0;
         const auto text = toneEditor_.getText().toStdString();
         if (!parseContinuous(kImplementedContinuousControls[kConfidenceToneVolumeIndex], text, toneLevel))
-            return showError(toneEditor_, "Enter -60 to -12 dB, or Off.");
+            return showError(toneEditor_, toneLevelHelp);
 
         ToneTraceOptionsValues values;
         const auto minimum = minimumEditor_.getText().trim();
@@ -1122,7 +1124,7 @@ void ToneTraceEditor::showBandExactEntryError(const ToneTraceBandSlider& target)
 
 void ToneTraceEditor::updateGraph()
 {
-    if (processor_.offlineRendering_.load()) return;
+    if (processor_.renderingOffline()) return;
     const auto settings = processor_.graphRenderSettings();
     const auto notice = processor_.correctionNotice();
     if (settings.rangeLowHz >= settings.rangeHighHz)
@@ -2056,7 +2058,7 @@ void ToneTraceEditor::togglePeakSearch()
 {
     if (search_) return advancePeakSearch(true);
     const int rate = processor_.captureSampleRate_.load();
-    if (processor_.offlineRendering_.load() || processor_.captureActive() || processor_.analysisBusy()
+    if (processor_.renderingOffline() || processor_.captureActive() || processor_.analysisBusy()
         || rate < 8000 || rate > 384000)
     {
         announceTransferResult("Analysis unavailable.", true);
@@ -2101,12 +2103,12 @@ void ToneTraceEditor::advancePeakSearch(bool finishNow)
         updateStatusField();
         if (text.isNotEmpty()) announceTransferResult(text, false);
     };
-    if (!processor_.peakTap_.active() || processor_.offlineRendering_.load()
+    if (!processor_.peakTap_.active() || processor_.renderingOffline()
         || !isShowing() || processor_.captureActive() || processor_.analysisBusy()
         || searchMode_ != processor_.matchModeIndex()
         || processor_.bandCount() != static_cast<int>(search_->grid.size()))
     {
-        finish(processor_.offlineRendering_.load() || !isShowing() ? "" : "Search cancelled.");
+        finish(processor_.renderingOffline() || !isShowing() ? "" : "Search cancelled.");
         return;
     }
     if (search_->input.overrun.load())
@@ -2129,7 +2131,7 @@ void ToneTraceEditor::advancePeakSearch(bool finishNow)
     if (!processor_.peakTap_.detach()) return finish({});
     if (search_->input.overrun.load()) return finish("Search interrupted.");
     if (finishNow && !search_->finishEarly()) return finish("Too little audio.");
-    if (processor_.offlineRendering_.load() || searchEpoch_ != processor_.analysisEpoch_.load()
+    if (processor_.renderingOffline() || searchEpoch_ != processor_.analysisEpoch_.load()
         || processor_.bandCount() != static_cast<int>(search_->grid.size()))
         return finish({});
     processor_.peakResults_ = { search_->sustainedPeaks(), 0, searchEpoch_ };
@@ -2175,7 +2177,7 @@ void ToneTraceEditor::repeatPeak()
 
 void ToneTraceEditor::browsePeak(PeakStep step)
 {
-    if (processor_.offlineRendering_.load()) return;
+    if (processor_.renderingOffline()) return;
     const auto& peaks = processor_.peakResults_.frequencies;
     auto& selected = processor_.peakResults_.selected;
     if (search_ || !hasPeakResult() || peaks.empty()) return repeatPeak();
@@ -2240,7 +2242,7 @@ void ToneTraceEditor::showWorkflowMenu()
 {
     using Phase = tonetrace::capture::WorkflowPhase;
     const auto phase = processor_.workflowPhase();
-    const bool idle = !processor_.analysisBusy() && !search_ && !processor_.offlineRendering_.load();
+    const bool idle = !processor_.analysisBusy() && !search_ && !processor_.renderingOffline();
     const bool learn = idle && processor_.referenceReady();
     const bool correct = idle && phase == Phase::CapturingTarget && processor_.targetReady();
     const bool freeze = idle && phase == Phase::Preview && processor_.profileActive();
@@ -2251,7 +2253,7 @@ void ToneTraceEditor::showWorkflowMenu()
     const auto safe = juce::Component::SafePointer<ToneTraceEditor>(this);
     const bool canRepeat = !search_ && hasPeakResult();
     const auto& peaks = processor_.peakResults_.frequencies;
-    const bool browse = canRepeat && !peaks.empty() && !processor_.offlineRendering_.load();
+    const bool browse = canRepeat && !peaks.empty() && !processor_.renderingOffline();
     const bool single = browse && peaks.size() == 1;
     const auto steps = single ? juce::StringArray{ "Go to peak (W)" }
                               : juce::StringArray{ "Weaker peak (W)", "Stronger peak (Shift+W)",

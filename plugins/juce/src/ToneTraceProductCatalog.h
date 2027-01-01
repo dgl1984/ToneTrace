@@ -79,7 +79,7 @@ inline constexpr std::array<ReleasedParameterSpec, 20> kReleasedParameters {{
     { "correctionSharpness", 190, "Correction Q / Sharpness", "Controls how strongly local spectral detail stands out in the rendered correction.", "", 0.5, 1.5, 1.0, true, false, false, ParameterKind::Continuous },
     { "correctionGain", 180, "Correction Gain", "Global output trim applied separately from the learned tonal shape.", "dB", -24.0, 12.0, 0.0, true, false, false, ParameterKind::Continuous },
     { "emergencyClipGuard", 270, "Emergency Clip Guard Ceiling", "Absolute wet output ceiling in dBFS when the guard is enabled. Excluded from impulse responses.", "dBFS", -12.0, 20.0, 6.0, true, false, false, ParameterKind::Continuous },
-    { "confidenceToneVolume", 250, "Confidence Tone Volume", "Controls notification and trace-tone level; the released host text treats -60 dB as Off.", "dB", -60.0, -12.0, -12.0, true, false, false, ParameterKind::Continuous },
+    { "confidenceToneVolume", 250, "Confidence Tone Volume", "Controls notification and trace-tone level; the released host text treats -60 dB as Off.", "dB", -60.0, -6.0, -12.0, true, false, false, ParameterKind::Continuous },
     { "captureConfidence", 200, "Capture Confidence", "Read-only reliability indicator for accepted capture material.", "", 0.0, 1.0, 0.0, true, true, false, ParameterKind::Telemetry },
     { "curveDrift", 210, "Curve Drift", "Read-only indicator of how much the running spectral estimate is still changing.", "dB", 0.0, 60.0, 60.0, true, true, false, ParameterKind::Telemetry },
     { "captureTime", 220, "Capture Time", "Read-only accepted-audio capture time, not transport wall-clock time.", "s", 0.0, 3600.0, 0.0, true, true, false, ParameterKind::Telemetry },

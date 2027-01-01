@@ -15,29 +15,47 @@ function(tonetrace_configure_vst3)
   # public controller enumeration, including Options after the active bands.
   set(state "    tresult PLUGIN_API setComponentState (IBStream*) override")
   set(enumeration [=[
+    ToneTraceHostBands publishedBands;
+
     int32 PLUGIN_API getParameterCount() override
     {
         const auto total = EditController::getParameterCount();
-        if (auto* instance = getPluginInstance(); instance != nullptr && total > 0)
-            return total - toneTraceHostBands (*instance).omitted();
-        return total;
+        return total > 0 ? total - publishedBands.omitted() : 0;
     }
 
     tresult PLUGIN_API getParameterInfo (int32 index, Vst::ParameterInfo& result) override
     {
         if (index < 0 || index >= getParameterCount())
             return kResultFalse;
+        return EditController::getParameterInfo (publishedBands.internalIndex (index), result);
+    }
+
+    // Publish a complete list before the host can query it in restartComponent.
+    int32 refreshParameterList()
+    {
+        int32 flags = 0;
+        for (int32 i = 0; i < parameters.getParameterCount(); ++i)
+            if (auto* entry = dynamic_cast<Param*> (parameters.getParameterByIndex (i)))
+            {
+                if (entry->updateParameterInfo())
+                    flags |= Vst::kParamTitlesChanged;
+                if (entry->refreshBandValue())
+                    flags |= Vst::kParamValuesChanged;
+            }
         if (auto* instance = getPluginInstance())
-            index = toneTraceHostBands (*instance).internalIndex (index);
-        if (auto* entry = dynamic_cast<Param*> (parameters.getParameterByIndex (index)))
-            entry->updateParameterInfo();
-        return EditController::getParameterInfo (index, result);
+        {
+            const auto next = toneTraceHostBands (*instance);
+            if (publishedBands.count != next.count)
+                flags |= Vst::kParamTitlesChanged;
+            publishedBands = next;
+        }
+        return flags;
     }
 
 ]=])
   replace_once("${state}" "${enumeration}${state}")
   replace_once("auto restartFlags = toUnderlyingType (Vst::kParamValuesChanged);"
-               "auto restartFlags = toUnderlyingType (Vst::kParamValuesChanged) | Vst::kParamTitlesChanged;")
+               "auto restartFlags = toUnderlyingType (Vst::kParamValuesChanged) | refreshParameterList();")
   # A slot can become active after its Param was created. The public list
   # omits unused slots completely. Keep all slots internally automatable.
   replace_once("info.flags = param.isAutomatable() ? Vst::ParameterInfo::kCanAutomate : 0;"
@@ -70,13 +88,15 @@ function(tonetrace_configure_vst3)
                "Vst::ParamValue toPlain (Vst::ParamValue v) const override { return band ? band->convertFrom0to1 ((float) v) : v; }")
   replace_once("Vst::ParamValue toNormalized (Vst::ParamValue v) const override  { return v; }"
                "Vst::ParamValue toNormalized (Vst::ParamValue v) const override { return band ? band->convertTo0to1 ((float) v) : v; }")
-  replace_once("                    if (param->updateParameterInfo())\n                        flags |= Vst::kParamTitlesChanged;"
-    [=[                {
+  replace_once([=[        if (details.parameterInfoChanged)
+        {
+            for (int32 i = 0; i < parameters.getParameterCount(); ++i)
+                if (auto* param = dynamic_cast<Param*> (parameters.getParameterByIndex (i)))
                     if (param->updateParameterInfo())
                         flags |= Vst::kParamTitlesChanged;
-                    if (param->refreshBandValue())
-                        flags |= Vst::kParamValuesChanged;
-                }]=])
+        }]=]
+    [=[        if (details.parameterInfoChanged)
+            flags |= refreshParameterList();]=])
   replace_once("namespace juce\n{"
     "#include \"ToneTraceHostBands.h\"\n\nnamespace juce\n{")
   # Hosts may cache the unit tree before project state is restored. Leave

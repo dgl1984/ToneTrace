@@ -144,7 +144,7 @@ Press **Enter** on a numeric slider or band to enter an exact value. Press **Ent
 
 The labeled **Status** field gives the workflow state and capture measurements. Read it when you need to know whether a capture is ready or why a command was refused. Routine updates do not automatically speak every change. Spoken announcements go through the screen reader's accessibility system.
 
-Tone notifications are enabled by default. **Options...** contains **Tone Notifications**, **Confidence Tone Volume**, [peak search settings](#adjust-peak-search-settings) and a separately confirmed Reset. OK applies only settings you edited. Cancel discards your edits and preserves host changes. You can turn the generated tones off or lower their level.
+Tone notifications are enabled by default. **Options...** contains **Tone Notifications**, **Confidence Tone Volume**, [peak search settings](#adjust-peak-search-settings) and a separately confirmed Reset. OK applies only settings you edited. Cancel discards your edits and preserves host changes. You can adjust the volume of the generated tones or turn them off.
 
 ## Your first match
 
@@ -435,7 +435,9 @@ During offline rendering, Tone Trace suppresses its generated tones so they are 
 
 **Tone Notifications** turns generated feedback tones on or off, including confidence tones, the double ding when capture is full, warning sweeps, page sweeps, and Trace Curve navigation tones. Default: **On**.
 
-**Confidence Tone Volume** controls notification and trace-tone level, from **-60 to -12 dB**. **-60 dB** is shown as **Off** in the accessible host text. Both settings are in **Options...** on every page.
+**Confidence Tone Volume** controls notification and trace-tone level, from **-60 to -6 dB**. **-60 dB** is shown as **Off** in the accessible host text. The default is **-12 dB**. Both settings are in **Options...** on every page.
+
+On Windows, if your host stops processing audio, you may hear a system beep as you move between bands. Windows controls its volume. Choosing **Off** silences it too.
 
 ## Find a sustained peak
 
@@ -695,7 +697,7 @@ The parameter list starts with **Correction**, followed by the bands in groups o
 
 If you hear “Band 2 gain, 25.4 Hz, −3 dB”, you’re adjusting the gain. The frequency tells you which part of the sound you’re changing. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
 
-**Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only the active bands. Some hosts may take time to refresh the list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
+**Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only active bands. After changing resolution, reopen your host’s parameter list and check the band numbers and frequencies before editing. Some hosts may retain the previous list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
 
 **Check your envelopes after changing Maximum Correction.** In Graphic EQ the range is −60 to +60 dB. After a match the faders use [the limits for each band](#why-does-a-fader-sometimes-go-past-maximum-correction). VST3 stores fader positions. A point halfway from zero to −18 dB gives you −9 dB. If you change that limit to −6 dB, the same point gives you −3 dB.
 
@@ -703,7 +705,11 @@ CLAP sends gains in dB. The host needs to restart processing to refresh the band
 
 Start captures and searches in the editor. You’ll also find Match Mode, Solo, Lock solo, Trace Curve and the status readouts there. Browsing the host parameter list can’t start a capture or reset the EQ.
 
-Tone Trace smooths changes to Correction Gain. Changes to bands, resolution and the shape of the correction require a background recalculation. Several quick changes can be combined. Allow time for the EQ to catch up. For offline rendering, use static settings for those controls and let the correction settle before you render. Don’t rely on fast envelope moves landing at an exact sample.
+If you need to change the overall level, automate **Correction Gain**. Tone Trace smooths those changes over 20 milliseconds.
+
+Changing a band or the shape of a match takes more work. Tone Trace calculates the new EQ and fades from one setting to the next. If you move a fader several times during that fade, the last setting is the one you’ll hear next.
+
+When you render offline, Tone Trace waits for the new EQ when it needs it. During playback, the audio keeps going while Tone Trace does the calculation. A fast sweep can sound different in the render. If the timing matters, listen to the rendered passage before you commit to it.
 
 Bypass lets you hear the dry input and switch straight back to the Correction. Tone Trace keeps processing while bypassed. To free up CPU, deactivate the plug-in or freeze the track in your host.
 
@@ -816,7 +822,7 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 | Bypass | Off/On | Off | Every page (B) | Yes |
 | Band gain | See [fader limits](#why-does-a-fader-sometimes-go-past-maximum-correction) | 0 dB before matching | Bands | Yes |
 | Tone Notifications | Off/On | On | Options (O) | Yes |
-| Confidence Tone Volume | -60 to -12 dB | -12 dB | Options (O) | Yes |
+| Confidence Tone Volume | -60 to -6 dB | -12 dB | Options (O) | Yes |
 
 ## Credits
 

@@ -56,7 +56,7 @@ void ToneTraceCurveDescriptionField::setContentImpl(
     }
 
     auto& processor = editor->processor_;
-    if (processor.isNonRealtime()) return;
+    if (processor.renderingOffline()) return;
     int stage = 0;
     if (processor.analysisBusy() && processor.workflowStep() == 3)
         stage = 2;
