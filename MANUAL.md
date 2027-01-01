@@ -24,7 +24,7 @@ The keyboard walkthroughs in this manual cover Windows VST3 and CLAP. Press **H*
 
 ### Install the format your host uses
 
-The Mac version is on the way.
+On a Mac, open the disk image and run **Install Tone Trace EQ.pkg**. Choose Audio Unit, VST3 or CLAP. The installer works with Apple Silicon and Intel Macs. It’s unsigned and hasn’t been notarized. We haven’t tested it in a Mac DAW or with VoiceOver yet.
 
 The Windows package supports Windows 10/11 x64. Extract it, then copy either or both formats:
 
