@@ -21,6 +21,8 @@ You can automate individual bands and Correction Resolution. The parameter list 
 
 **Check your envelopes when changing resolution.** Band 17 stays Band 17, even when its frequency changes. At 16 bands, it disappears from the EQ. Check what your host does with that envelope before you rely on it. [More about automation](MANUAL.md#automation-and-processing-cost).
 
+If you automated **Confidence Tone Volume** in an earlier version, check it before playback. You can now turn it up to **−6 dB**. The default is still **−12 dB**, but an existing envelope point can play louder.
+
 To stop learning without resetting the EQ, choose **Match → Cancel Capture**. If you were learning the Target, you can use the same Reference and try again.
 
 ## Before you render
@@ -29,6 +31,8 @@ Solo follows the selected peak unless you lock it. Solo stays on when you close 
 
 ## Other changes
 
+- If you use several copies of Tone Trace, they now spread out some of the work during playback. This can help at small buffer sizes.
+- When a host loads a match and starts rendering straight away, band automation now uses the learned fader range from the first block.
 - You can automate the Emergency Clip Guard switch separately from its ceiling. The guard starts on when you reopen a project saved before the switch was added.
 - When you unlock Solo, you hear the band or peak you moved to.
 - The first page makes the Match and Analysis menu easier to find. The keyboard guide opens with navigation commands.

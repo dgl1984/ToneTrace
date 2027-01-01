@@ -2,9 +2,11 @@
 
 Tone Trace is a free graphic and matching EQ from **Lanes Audio**. You can use it with a mouse, a keyboard or a screen reader.
 
-It opens as a graphic EQ. Choose a **Bands** page and adjust a fader. **Curve Description** tells you what changed. You can work with up to 120 bands.
+It opens as a graphic EQ with 30 bands. You can use as few as one or as many as 120. Choose a **Bands** page and adjust a fader. **Curve Description** tells you what changed.
 
 Suppose you've replaced a line of narration and the new take sounds a little different. Let Tone Trace learn the original as the **Reference** and the replacement as the **Target**. Listen to the correction on the new take. If it's a little too dark, back off **Correction Strength** or adjust the high end yourself. You can save the result as a Model and use it again.
+
+Hear a whistle behind a voice? Press **A** just before you hear it and **A** again when it stops. The search runs only when you ask. If Tone Trace finds a peak, it reports the frequency and normally moves to the nearest band. Press **S** to listen to that band and **S** again to hear the whole recording. You decide whether to cut it.
 
 ## Download and install
 
@@ -19,19 +21,16 @@ On Windows 10 or 11 (x64), extract the Windows ZIP and copy the format your host
 
 If you're updating, replace the copy in the folder your host already scans. Rescan plug-ins in your host if needed. Both formats have the same matching features and editor.
 
-## Find a troublesome frequency
+## Where to start
 
-Hear a whistle behind a voice? Press **A** just before you hear it and **A** again when it stops. If Tone Trace finds a peak, it reports the frequency and normally moves to the nearest band. You decide whether to cut it. The search runs only when you ask.
-
-- [Find a sustained peak](MANUAL.md#find-a-sustained-peak) or explore quieter peaks in the same passage.
+- [Adjust a band](MANUAL.md#editing-individual-bands) by ear or enter an exact value.
+- [Find a sustained peak](MANUAL.md#find-a-sustained-peak) and explore quieter peaks in the same passage.
 - [Match two recordings](MANUAL.md#your-first-match) and listen to the difference.
-- [Open a Model in Tonal Alloy](MANUAL.md#using-a-tone-trace-model-in-tonal-alloy) to automate individual bands.
+- [Automate a band](MANUAL.md#automate-a-band) to make a change for just part of a recording.
 
-## Documentation
+Press **H** in the editor for keyboard help. The [manual](MANUAL.md) covers the controls, file formats and troubleshooting. If you're upgrading, check the [release notes](RELEASE_NOTES.md) and [changelog](CHANGELOG.md) before playing a project with automation.
 
-- [User manual](MANUAL.md): installation, capture, editing, keyboard operation, and troubleshooting.
-- [Changelog](CHANGELOG.md) and [release notes](RELEASE_NOTES.md): changes and upgrade information, including automation compatibility.
-- [Contributing](CONTRIBUTING.md): building, testing, and working on the source.
+To build Tone Trace or work on the source, see [Contributing](CONTRIBUTING.md).
 
 ## License
 

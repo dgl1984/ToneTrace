@@ -1,7 +1,5 @@
 # Tone Trace EQ 2.1
 
-Using the public 2.0.0 download? [Read the 2.0.0 manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md). The Match and Analysis menu and peak search described here are new since that release.
-
 Tone Trace is a matching EQ and a fully functional graphic equalizer with up to 120 bands. You can use it to match the tonal characteristics of two recordings, make equalization adjustments manually, or combine both approaches.
 
 You can also listen to individual bands or groups of bands, locate specific frequencies, and save your adjustments for use in other projects.
@@ -11,6 +9,7 @@ You can operate Tone Trace with a keyboard and screen reader or with a mouse. Th
 - [Adjust the graphic EQ](#editing-individual-bands)
 - [Find a whistle or a short burst of feedback](#find-a-sustained-peak)
 - [Match two recordings](#your-first-match)
+- [Automate a band](#automate-a-band) for part of a recording.
 - [Keyboard help](#keyboard-help) is also available with **H** in the editor.
 
 ## Terms used in this manual
@@ -55,6 +54,8 @@ The Windows package supports Windows 10/11 x64. Extract it, then copy either or 
 Rescan plug-ins in your host if necessary. Both formats provide the same editor and processing. The package also includes documentation, licenses, and per-file hashes in `docs\BUILD_MANIFEST.txt`.
 
 ### Updating an existing project
+
+Still using 2.0.0? [Read the 2.0.0 manual](https://github.com/dgl1984/ToneTrace/blob/v2.0.0/MANUAL.md). The Match and Analysis menu and peak search are new in 2.1.
 
 When updating, replace the copy in the folder your host already scans. Installing another copy elsewhere can leave your host loading the old one.
 
@@ -255,7 +256,7 @@ Range: **-1.0 to +1.0**. Default: **+1.0**.
 - `+1.0` = full learned Correction.
 - `0.0` = no learned tonal Correction.
 - Values between 0 and 1 reduce the match.
-- Negative values reverse the Correction direction.
+- Negative values reverse the direction of the match. At **−1.0**, a learned cut becomes a boost of the same size. Your own adjustments keep their direction.
 
 If the match sounds a bit heavy-handed, try lowering Strength before you start over. Strength controls how much of the match you hear. Your own adjustments stay in place.
 
@@ -683,7 +684,7 @@ For a ReaVerb setup that reproduces the Correction by itself, see [An exported I
 
 ### Using a Tone Trace Model in Tonal Alloy
 
-[Tonal Alloy](https://github.com/Nick6489/TonalAlloy) lets you turn a Tone Trace match into a few EQ bands you can adjust and automate in your DAW. Suppose you matched a replacement line of narration to the surrounding dialogue. The voice now sounds right, but a few consonants sound too bright. In Tonal Alloy, you can automate the gain of a high-frequency band for those words while leaving the rest of the line alone.
+You can [automate individual bands in Tone Trace](#automate-a-band). If you’d rather work with a handful of bands in another EQ, [Tonal Alloy](https://github.com/Nick6489/TonalAlloy) can approximate the curve you made in Tone Trace.
 
 1. In Tone Trace, choose the file that suits your goal.
    - **Start with the learned match.** Press **E** or choose **Export → Correction Model**. Choose **Learned only** if prompted. An unedited match saves directly. This gives Tonal Alloy a version 1 `.ttm` file without your manual adjustments or Correction Strength setting.
@@ -707,9 +708,21 @@ Host undo and autosave state requests do not intentionally interrupt a live capt
 
 ## Automation and processing cost
 
-The parameter list starts with **Correction**, followed by the bands in groups of ten. **Options** contains **Tone Notifications** and **Confidence Tone Volume**. Your host decides how to present these groups and its bypass control.
+### Automate a band
+
+Suppose a guitar sounds fine until the chorus, where one note jumps out at you. You’ve found the band and pulled it down a few dB. Now the chorus sounds right, but what about the rest of the song?
+
+1. Check what the fader reads with the cut you like. Put it back where it was before you made the cut.
+2. Open your host’s automation list for Tone Trace. You’ll find **Correction** first, then the bands in groups of ten, followed by **Options**. Look for the band number and check the frequency.
+3. Set the envelope to the original fader value before the chorus, the lower value during it and the original value again afterward. If the match had that band at −4 dB and you took it down another 3 dB, use **−4, −7 and −4 dB**. Going back to 0 dB would take out the original cut as well.
+
+In REAPER with OSARA, press **P** with the track focused to check the parameter name and value. Inside the Tone Trace editor, **P** takes you to the biggest boost.
 
 If you hear “Band 2 gain, 25.4 Hz, −3 dB”, you’re adjusting the gain. The frequency tells you which part of the sound you’re changing. If the fader reads −3 dB, the value you automate is −3 dB, even if you started with a match.
+
+**Options** in the parameter list contains **Tone Notifications** and **Confidence Tone Volume**. Open the editor for Match Mode, captures, searches, Solo, Lock solo, Trace Curve and status messages.
+
+### What happens to an envelope if I change the EQ?
 
 **Choose your resolution before writing envelopes.** Suppose you automate Band 17 to take a whistle out of a recording. Change the resolution and the envelope still follows Band 17. The whistle may now be somewhere else. If you drop below 17 bands, that envelope has nothing to control. Tone Trace lists only active bands. After changing resolution, reopen your host’s parameter list and check the band numbers and frequencies before editing. Some hosts may retain the previous list. Check your envelopes after changing resolution or opening an older project. Restoring a fader setting and restoring a host envelope are separate things.
 
@@ -717,13 +730,15 @@ If you hear “Band 2 gain, 25.4 Hz, −3 dB”, you’re adjusting the gain. Th
 
 CLAP sends gains in dB. The host needs to restart processing to refresh the band list or limits. Give it time to catch up before writing automation.
 
-Start captures and searches in the editor. You’ll also find Match Mode, Solo, Lock solo, Trace Curve and the status readouts there. Browsing the host parameter list can’t start a capture or reset the EQ.
+### How quickly will I hear a change?
 
 If you need to change the overall level, automate **Correction Gain**. Tone Trace smooths those changes over 20 milliseconds.
 
-Changing a band or the shape of a match takes more work. Tone Trace calculates the new EQ and fades from one setting to the next. If you move a fader several times during that fade, the last setting is the one you’ll hear next.
+Even if you draw a square step on a band envelope, you’ll hear a short fade. Tone Trace normally takes about 180 milliseconds to fade from one EQ setting to the next. If you change the band every tenth of a second, some of those changes can go by before the first fade finishes. Tone Trace then picks up the latest available setting.
 
 When you render offline, Tone Trace waits for the new EQ when it needs it. During playback, the audio keeps going while Tone Trace does the calculation. A fast sweep can sound different in the render. If the timing matters, listen to the rendered passage before you commit to it.
+
+### Running several instances
 
 Bypass lets you hear the dry input and switch straight back to the Correction. Tone Trace keeps processing while bypassed. To free up CPU, deactivate the plug-in or freeze the track in your host.
 
@@ -810,6 +825,12 @@ Lower **Correction Gain** to turn down the whole EQ. If you’ve edited a match,
 
 That is correct. Bypass passes the dry input; it does not mute the track.
 
+### Playback breaks up when I use several instances
+
+If your audio interface is set to a very small buffer, try the next larger size and play the same passage again. That gives the computer more time to finish each block of audio. It can also make live monitoring feel less immediate.
+
+If you’re happy with the sound of a track, try freezing it in your host. **Freeze Correction** inside Tone Trace keeps the EQ running.
+
 ### I changed Match Mode during capture and it was refused
 
 That is intentional while capture is actively running. Finish the Reference/Target pair under one starting mode. After Tone Trace has calculated a Correction, you can switch Match Mode freely in Preview or Frozen to compare other interpretations without recapturing.
@@ -822,7 +843,7 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 
 | Parameter | Range | Default | Editor location | Host automation |
 | --- | --- | --- | --- | --- |
-| Match Mode | 0–4 | Voice | Capture | No |
+| Match Mode | [Five modes](#choose-the-mode-for-the-material) | Voice | Capture and transfer | No |
 | Maximum Correction | 1–60 dB | 18 dB | Correction | Yes |
 | Full Correction Range | Off/On | Off | Correction | Yes |
 | Correction Strength | -1 to +1 | +1 | Correction | Yes |
@@ -836,7 +857,7 @@ Tone Trace reopens a saved learned Correction as **Frozen**. You can adjust the 
 | Bypass | Off/On | Off | Every page (B) | Yes |
 | Band gain | See [fader limits](#why-does-a-fader-sometimes-go-past-maximum-correction) | 0 dB before matching | Bands | Yes |
 | Tone Notifications | Off/On | On | Options (O) | Yes |
-| Confidence Tone Volume | -60 to -6 dB | -12 dB | Options (O) | Yes |
+| Confidence Tone Volume | −60 dB (Off) to −6 dB | -12 dB | Options (O) | Yes |
 
 ## Credits
 

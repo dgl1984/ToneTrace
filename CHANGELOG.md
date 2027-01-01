@@ -56,6 +56,8 @@ To stop learning without resetting the EQ, choose **Match → Cancel Capture**. 
 
 ### Other changes and fixes
 
+- If you use several copies of Tone Trace, they now spread out some of the work during playback. This can help at small buffer sizes.
+- When a host loads a match and starts rendering straight away, band automation now uses the learned fader range from the first block.
 - A new offline render could start with a little of the previous EQ. Tone Trace now starts the render with the current settings and still fades between changes during the render.
 - A fast offline render could miss band changes. Tone Trace now checks for them as it processes the audio, even when the editor is closed.
 - If you saved a project immediately after an edit, playback could start with the previous EQ. Tone Trace now finishes preparing the saved correction before playback starts.
