@@ -56,6 +56,7 @@ To stop learning without resetting the EQ, choose **Match → Cancel Capture**. 
 
 ### Other changes and fixes
 
+- A new offline render could start with a little of the previous EQ. Tone Trace now starts the render with the current settings and still fades between changes during the render.
 - A fast offline render could miss band changes. Tone Trace now checks for them as it processes the audio, even when the editor is closed.
 - If you saved a project immediately after an edit, playback could start with the previous EQ. Tone Trace now finishes preparing the saved correction before playback starts.
 

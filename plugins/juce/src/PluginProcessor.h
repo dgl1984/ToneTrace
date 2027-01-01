@@ -214,6 +214,7 @@ private:
     void consumeDeferredWorkflowCommand();
     bool consumeCorrectionSettingChanges(bool deferRebuild = false);
     void settleOfflineCorrection();
+    void resetOutputForStart(double sampleRate);
     bool waitForCorrectionWorker();
     void handleWorkflowCommand(int step);
     void performConfirmedReset();

@@ -70,6 +70,20 @@ CorrectionResult CorrectionController::prepare(int sampleRate, std::size_t chann
     if (core_ != nullptr && sampleRate_ == sampleRate && channels_ == channels)
         return { true, ProfileIssue::None, "Realtime core already prepared", 0.0 };
 
+    return replaceRendererLocked(sampleRate, channels);
+}
+
+CorrectionResult CorrectionController::startOfflineRender()
+{
+    // resetAudio clears history but keeps both sides of an unfinished fade.
+    // A fresh renderer installs the accepted correction directly instead.
+    if (!processed_) return { true, ProfileIssue::None, {}, 0.0 };
+    const std::lock_guard<std::mutex> lock(controlMutex_);
+    return replaceRendererLocked(sampleRate_, channels_);
+}
+
+CorrectionResult CorrectionController::replaceRendererLocked(int sampleRate, std::size_t channels)
+{
     std::optional<IrRenderSettings> manual;
     auto preserved = snapshotCopy(&manual);
 
@@ -96,6 +110,7 @@ CorrectionResult CorrectionController::prepare(int sampleRate, std::size_t chann
         }
 
         core_ = std::move(replacement);
+        processed_ = false;
         sampleRate_ = sampleRate;
         channels_ = channels;
         refreshCachedStateLocked(std::move(manual));
@@ -417,6 +432,7 @@ void CorrectionController::process(const float* const* inputs,
 {
     auto* core = core_.get();
     if (core == nullptr) return;
+    processed_ = true;
     core->process(inputs, outputs, channelCount, frames);
 }
 

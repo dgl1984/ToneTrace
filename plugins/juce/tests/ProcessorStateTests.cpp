@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <tuple>
 #include <string>
 #include <vector>
 #include <chrono>
@@ -922,8 +923,9 @@ void benchmarkAutomation()
         auto& gain = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
         juce::MidiBuffer midi;
         juce::AudioBuffer<float> block(2, 256);
-        for (int scenario = 0; scenario < 4; ++scenario)
+        for (int scenario = -1; scenario < 4; ++scenario)
         {
+            p.setContinuousFromUi(kCorrectionGainIndex, scenario == -1 ? -6.0 : 0.0);
             if (scenario == 1) gain.setValueNotifyingHost(gain.convertTo0to1(-6));
             const int blocks = scenario == 3 ? 192 : 1920;
             double startMs = 0;
@@ -937,7 +939,7 @@ void benchmarkAutomation()
                 p.processBlock(block, midi);
             }
             const double ms = juce::Time::getMillisecondCounterHiRes() - startMs;
-            std::cout << bands << " bands " << std::array{"flat", "static", "repeat", "ramp"}[scenario]
+            std::cout << bands << " bands " << std::array{"gain-only", "flat", "static", "repeat", "ramp"}[scenario + 1]
                       << " ms per audio second " << ms * 48000 / (blocks * 256) << std::endl;
         }
     }
@@ -1010,6 +1012,67 @@ void testInterruptedBounce()
     p.setContinuousFromUi(kCorrectionRangeLowIndex, 20);
     process();
     require(p.correctionNotice().isEmpty(), "offline range did not recover");
+}
+
+// Reuse a processor with a running crossfade, as a host can do between bounces.
+// Every sample, including the very first, must match a freshly prepared instance.
+void testRenderStartup()
+{
+    using namespace tonetrace::product;
+    const auto render = [](bool reuse, float db, float trim, bool bypass, bool learned)
+    {
+        ToneTraceProcessor p;
+        p.prepareToPlay(48000, 256);
+        juce::MidiBuffer midi;
+        auto& gain = dynamic_cast<juce::RangedAudioParameter&>(*p.getParameters()[27]);
+        if (learned)
+        {
+            auto model = flatFrozenModel();
+            model.nodes[1] = { 1000.0, 3.0, 1.0 };
+            require(p.importModel(model).ok, "render startup model import failed");
+        }
+        auto setBand = [&](float value) { gain.setValueNotifyingHost(gain.convertTo0to1(value)); };
+        if (reuse)
+        {
+            p.setNonRealtime(true);
+            juce::AudioBuffer<float> warm(2, 256);
+            for (float value : {0.f, -6.f, 6.f})
+            {
+                setBand(value);
+                warm.clear();
+                warm.setSample(0, 0, 0.25f);
+                p.processBlock(warm, midi);
+            }
+            p.reset();
+        }
+        setBand(db);
+        p.setContinuousFromUi(kCorrectionGainIndex, trim);
+        p.setToggleFromUi(kBypassIndex, bypass);
+        if (!reuse)
+        {
+            waitForCorrection(p);
+            p.prepareToPlay(48000, 256);
+        }
+        std::vector<float> audio;
+        for (int size : {1, 31, 512, 8192, 16384})
+        {
+            p.setNonRealtime(true);
+            juce::AudioBuffer<float> block(2, size);
+            block.clear();
+            block.setSample(0, 0, 0.25f);
+            p.processBlock(block, midi);
+            audio.insert(audio.end(), block.getReadPointer(0), block.getReadPointer(0) + size);
+        }
+        return audio;
+    };
+    for (auto [db, trim, bypass, learned] : { std::tuple{0.f, 0.f, false, false},
+             {-12.f, 0.f, false, false}, {0.f, -6.f, false, false},
+             {-12.f, -6.f, true, false}, {-3.f, 0.f, false, true} })
+    {
+        const auto fresh = render(false, db, trim, bypass, learned);
+        const auto reused = render(true, db, trim, bypass, learned);
+        require(fresh == reused, "previous EQ leaked into a new offline render");
+    }
 }
 
 void testOfflineIsolation()
@@ -1496,7 +1559,9 @@ void testRestoredEditorControls()
     require(solo && solo->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey)) && solo->getToggleState(), "solo Space failed");
     require(solo->keyPressed(juce::KeyPress(juce::KeyPress::spaceKey, juce::ModifierKeys::shiftModifier, ' '))
             && !solo->getToggleState(), "solo Shift+Space failed");
-    require(editor.keyPressed(juce::KeyPress('S')) && solo->getToggleState(), "solo S failed");
+    require(!editor.isCurrentlyBlockedByAnotherModalComponent(), "modal window blocking Solo shortcut");
+    require(editor.keyPressed(juce::KeyPress('S')), "editor rejected Solo shortcut");
+    require(solo->getToggleState() && processor.soloSelection().range.active(), "Solo shortcut did not engage");
     require(editor.keyPressed(juce::KeyPress('B')) && processor.toggleValue(tonetrace::product::kBypassIndex), "bypass shortcut failed");
     require(editor.keyPressed(juce::KeyPress('B')) && !processor.toggleValue(tonetrace::product::kBypassIndex), "bypass did not restore");
     require(editor.keyPressed(juce::KeyPress('S')) && !solo->getToggleState(), "solo S did not release");
@@ -2755,7 +2820,12 @@ int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc == 2 && std::string(argv[1]) == "--benchmark") { benchmarkAutomation(); return 0; }
-    if (argc == 2 && std::string(argv[1]) == "--offline") { testOfflineAutomation(); testDenseAutomation(); testInterruptedBounce(); return 0; }
+    if (argc == 2 && std::string(argv[1]) == "--shortcuts")
+    {
+        for (int i = 0; i < 30; ++i) testRestoredEditorControls();
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "--offline") { testRenderStartup(); testOfflineAutomation(); testDenseAutomation(); testInterruptedBounce(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--automation") { testBandAutomation(); return 0; }
     if (argc == 2 && std::string(argv[1]) == "--editor")
     {
@@ -2788,6 +2858,7 @@ int main(int argc, char** argv)
     }
     testGraphicEqWithoutAnalysis();
     testPeakSearch();
+    testRenderStartup();
     testOfflineIsolation();
     testOfflineAutomation();
     testDenseAutomation();

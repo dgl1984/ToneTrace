@@ -53,6 +53,8 @@ public:
     // Host lifecycle operation. prepareToPlay is expected not to race the host's
     // process callback. A same-rate re-prepare keeps the active renderer/profile.
     CorrectionResult prepare(int sampleRate, std::size_t channels);
+    // First offline block only, after automation has settled.
+    CorrectionResult startOfflineRender();
 
     CorrectionResult analyze(const AudioBuffer& referenceAudio,
                              const AudioBuffer& targetAudio,
@@ -109,6 +111,7 @@ private:
     [[nodiscard]] static CorrectionResult resultFromValidation(const ProfileValidation& validation,
                                                                double confidence = 0.0);
 
+    CorrectionResult replaceRendererLocked(int sampleRate, std::size_t channels);
     void refreshCachedStateLocked(std::optional<IrRenderSettings> manual = {}); // caller owns controlMutex_
     void clearInProgressTarget();
 
@@ -127,6 +130,7 @@ private:
     std::uint64_t analysisReportToken_ = 0; // guarded by analysisCaptureMutex_
     bool analysisCaptureActive_ = false; // guarded by analysisCaptureMutex_
     std::unique_ptr<HeadlessPluginCore> core_;
+    bool processed_ = false; // owned by the processing thread between preparations
     std::atomic<int> sampleRate_ { 0 };
     std::size_t channels_ = 0;
 };

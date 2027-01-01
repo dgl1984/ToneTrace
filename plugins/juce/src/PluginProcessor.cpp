@@ -536,6 +536,16 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
         if (rebuildState_.load() == RebuildState::pending) waitForCorrectionWorker();
     }
 
+    dryBuffer_.setSize(2, std::max(1, samplesPerBlock), false, false, true);
+    resetOutputForStart(sampleRate);
+    generatedTone_.stop();
+    activeToneIsNavigation_ = false;
+    pendingWarningTone_.store(false, std::memory_order_release);
+    pendingNavigationTone_.store(false, std::memory_order_release);
+}
+
+void ToneTraceProcessor::resetOutputForStart(double sampleRate)
+{
     soloMonitor_ = {};
     gainSmoother_.reset(sampleRate, kGainSmoothingSeconds);
     const auto currentGain = juce::Decibels::decibelsToGain(
@@ -546,13 +556,8 @@ void ToneTraceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     // correction + separate Correction Gain + generated tones). The released
     // realtime core used a 10 ms dry/wet transition; keep that exact timing here
     // because Correction Gain intentionally remains outside the frozen core.
-    dryBuffer_.setSize(2, std::max(1, samplesPerBlock), false, false, true);
     outputBypass_.prepare(static_cast<int>(std::lround(sampleRate)),
                           toggleParameters_[tonetrace::product::kBypassIndex]->get());
-    generatedTone_.stop();
-    activeToneIsNavigation_ = false;
-    pendingWarningTone_.store(false, std::memory_order_release);
-    pendingNavigationTone_.store(false, std::memory_order_release);
 }
 
 void ToneTraceProcessor::setNonRealtime(bool offline) noexcept
@@ -1851,6 +1856,15 @@ void ToneTraceProcessor::settleOfflineCorrection()
         if (!waitForCorrectionWorker()) return;
     }
     if (rebuildState_.load() == RebuildState::failed) waitingForRetirement_ = false;
+    if (first)
+    {
+        if (!correctionController_.startOfflineRender().accepted)
+        {
+            rebuildState_.store(RebuildState::failed);
+            setStatus(tonetrace::capture::Status::AnalysisFailed);
+        }
+        resetOutputForStart(captureSampleRate_.load());
+    }
 }
 
 // Preparation and offline processing only. The worker never needs the
